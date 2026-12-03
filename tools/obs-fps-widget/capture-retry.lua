@@ -2,6 +2,8 @@ local obs = obslua
 local ffi = require("ffi")
 ffi.cdef[[
 void * __stdcall GetForegroundWindow(void);
+int __stdcall GetClassNameW(void *, wchar_t *, int);
+int __stdcall GetWindowTextW(void *, wchar_t *, int);
 unsigned long __stdcall GetWindowThreadProcessId(void *, unsigned long *);
 void * __stdcall OpenProcess(unsigned long, int, unsigned long);
 int __stdcall QueryFullProcessImageNameW(void *, unsigned long, wchar_t *, unsigned long *);
@@ -19,6 +21,8 @@ void obs_hotkey_trigger_routed_callback(size_t,bool);
 local windows = ffi.load("user32")
 local core = ffi.load("obs")
 local sourceName = "게임 화면과 소리"
+local gameSceneName, chromeSceneName, chromeSourceName = "플레이", "크롬", "크롬 화면과 소리"
+local returnToGame = false
 local candidateFile, optionFile, session, warming
 local enabled, nextOption, nextIdle = false, 0, 0
 local launchers = {["steam.exe"]=true,["steamwebhelper.exe"]=true,["epicgameslauncher.exe"]=true,
@@ -157,6 +161,63 @@ local function otherOutputActive()
         or obs.obs_frontend_virtualcam_active()
 end
 
+local function sceneName()
+    local scene = obs.obs_frontend_get_current_scene()
+    if not scene then return end
+    local name = obs.obs_source_get_name(scene)
+    obs.obs_source_release(scene)
+    return name
+end
+
+local function switchScene(name)
+    local scene = obs.obs_get_source_by_name(name)
+    if not scene then return false end
+    obs.obs_frontend_set_current_scene(scene)
+    obs.obs_source_release(scene)
+    return true
+end
+
+local function windowText(window, reader, capacity)
+    local value = ffi.new("wchar_t[?]", capacity)
+    local count = reader(window, value, capacity)
+    if count <= 0 then return "" end
+    local buffer = ffi.new("char[?]", count * 4)
+    local size = ffi.C.WideCharToMultiByte(65001, 0, value, count, buffer, count * 4, nil, nil)
+    return ffi.string(buffer, size)
+end
+
+local function prepareRecordingScene()
+    returnToGame = false
+    if otherOutputActive() then return end
+    local current = sceneName()
+    if current ~= gameSceneName and current ~= chromeSceneName then return end
+    local pid, window = foreground()
+    local exe = fileName(processPath(pid))
+    if exe ~= "chrome.exe" then
+        if current == chromeSceneName and exe ~= "" and pid ~= tonumber(ffi.C.GetCurrentProcessId()) then
+            switchScene(gameSceneName)
+        end
+        return
+    end
+    local class = windowText(window, windows.GetClassNameW, 256)
+    local title = windowText(window, windows.GetWindowTextW, 32768)
+    if class ~= "Chrome_WidgetWin_1" or title == "" then return end
+    local source = obs.obs_get_source_by_name(chromeSourceName)
+    if not source then return end
+    local settings = obs.obs_source_get_settings(source)
+    local target = title:gsub("#", "#22"):gsub(":", "#3A") .. ":" .. class .. ":chrome.exe"
+    if obs.obs_data_get_string(settings, "window") ~= target or obs.obs_data_get_int(settings, "priority") ~= 0 then
+        obs.obs_data_set_string(settings, "window", target)
+        obs.obs_data_set_int(settings, "priority", 0)
+        obs.obs_source_update(source, settings)
+    end
+    obs.obs_data_release(settings)
+    obs.obs_source_release(source)
+    if current == gameSceneName then
+        returnToGame = switchScene(chromeSceneName)
+    end
+end
+
 local function idle(time)
     if time < nextIdle then return end
     nextIdle=time+500
@@ -207,6 +268,12 @@ local function idle(time)
 end
 
 local function recordingEvent(event)
+    if event == obs.OBS_FRONTEND_EVENT_RECORDING_STARTING then
+        prepareRecordingScene()
+    elseif event == obs.OBS_FRONTEND_EVENT_RECORDING_STOPPED and returnToGame then
+        returnToGame = false
+        if not otherOutputActive() and sceneName() == chromeSceneName then switchScene(gameSceneName) end
+    end
     if event == obs.OBS_FRONTEND_EVENT_RECORDING_STOPPING or event == obs.OBS_FRONTEND_EVENT_RECORDING_STOPPED then
         session = nil
     elseif (event == obs.OBS_FRONTEND_EVENT_RECORDING_STARTING or event == obs.OBS_FRONTEND_EVENT_RECORDING_STARTED) and not session then
