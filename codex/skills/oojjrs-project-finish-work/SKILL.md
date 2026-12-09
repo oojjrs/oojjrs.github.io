@@ -35,7 +35,7 @@ Fast-forward when the initiating tip is an ancestor. When an isolated-worktree r
 4. If committing, inspect the exact intended paths for governed versioned units. Read and apply only policies that govern units present in that scope; do not report that unrelated or absent units do not exist.
 5. Stage the exact reconciled, staging-eligible bytes after permitted maintenance-document and governed version updates are complete; do not modify their contents after freezing. Review `git diff --cached --name-status`, the staged diff, and `git diff --cached --check` once after staging is final.
 6. If staged content changes, re-review only the final staged content and any policy directly affected by that change.
-7. For a branch push or branch-backed publication, follow **Remote Synchronization**; for another external result, read back the resulting state once.
+7. Codex가 직접 커밋할 때는 해당 Git 프로세스에만 `GIT_AUTHOR_NAME=Codex`와 `GIT_COMMITTER_NAME=Codex`를 지정한다. 커밋 직후 `git show -s --format='%an|%cn' HEAD`의 출력이 `Codex|Codex`인지 확인한다. For a branch push or branch-backed publication, follow **Remote Synchronization**; for another external result, read back the resulting state once.
 
 8. Do not prewrite push, publication, installation or other success from a plan or an agent report. An explicitly requested standalone memory task may have its own commit.
 
