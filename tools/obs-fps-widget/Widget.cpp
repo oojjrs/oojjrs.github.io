@@ -169,9 +169,45 @@ struct App : ApplicationT<App>
     DispatcherTimer timer{nullptr};
     XboxGameBarWidget widget{nullptr};
     XboxGameBarAppTargetTracker targets{nullptr};
+    XboxGameBarWidgetActivity hiddenActivity{nullptr};
+    bool hiddenByWidget = false;
+    bool changingHost = false;
+    std::chrono::steady_clock::time_point nextHostChange{};
     std::wstring folder;
     std::string lastState, lastValue;
     unsigned int refreshes = 0;
+
+    winrt::fire_and_forget syncHost(bool show)
+    {
+        if (!widget || changingHost || std::chrono::steady_clock::now() < nextHostChange) co_return;
+        auto owner = get_strong();
+        auto host = widget;
+        try {
+            const bool pinnedOnly = host.GameBarDisplayMode() == XboxGameBarDisplayMode::PinnedOnly;
+            const bool hide = pinnedOnly && !show;
+            const bool minimized = host.WindowState() == XboxGameBarWidgetWindowState::Minimized;
+            if (hide && host.Pinned() && !minimized) {
+                changingHost = true;
+                if (!hiddenActivity) hiddenActivity = XboxGameBarWidgetActivity(host, L"WatchForGame");
+                co_await host.MinimizeAsync();
+                if (widget == host) hiddenByWidget = true;
+            } else if (!hide && hiddenByWidget) {
+                changingHost = true;
+                if (minimized) co_await host.RestoreAsync();
+                if (widget == host) {
+                    hiddenByWidget = false;
+                    hiddenActivity = nullptr;
+                }
+            } else co_return;
+        } catch (const hresult_error& e) {
+            if (widget == host && !hiddenByWidget) hiddenActivity = nullptr;
+            diagnostic("Game Bar visibility error "+std::to_string(e.code().value));
+        }
+        if (widget == host) {
+            changingHost = false;
+            nextHostChange = std::chrono::steady_clock::now()+std::chrono::seconds(1);
+        }
+    }
 
     void reportView()
     {
@@ -182,10 +218,12 @@ struct App : ApplicationT<App>
         auto scale = Windows::Graphics::Display::DisplayInformation::GetForCurrentView().RawPixelsPerViewPixel();
         auto position = number.TransformToVisual(Window::Current().Content()).TransformPoint({0,0});
         char text[192]{};
-        auto count = std::snprintf(text,sizeof(text),"%d %d %.1f %.1f %.1f %.1f %.3f %s %s drawn=%d size=%.0f pixelOrigin=%.1f,%.1f",
+        auto count = std::snprintf(text,sizeof(text),"%d %d %.1f %.1f %.1f %.1f %.3f %s %s drawn=%d size=%.0f pixelOrigin=%.1f,%.1f clickThrough=%d pinnedOnly=%d minimized=%d autoHidden=%d",
             widget.Pinned(), widget.Visible(), bounds.X,bounds.Y,bounds.Width,bounds.Height,scale,
             lastState.c_str(),lastValue.c_str(),digits.Visibility()==Visibility::Visible,number.FontSize(),
-            (bounds.X+position.X)*scale,(bounds.Y+position.Y)*scale);
+            (bounds.X+position.X)*scale,(bounds.Y+position.Y)*scale,widget.ClickThroughEnabled(),
+            widget.GameBarDisplayMode()==XboxGameBarDisplayMode::PinnedOnly,
+            widget.WindowState()==XboxGameBarWidgetWindowState::Minimized,hiddenByWidget);
         CREATEFILE2_EXTENDED_PARAMETERS options{sizeof(options)};
         auto raw = CreateFile2((folder+L"view.txt").c_str(),GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_DELETE,CREATE_ALWAYS,&options);
         if (raw!=INVALID_HANDLE_VALUE) {
@@ -210,7 +248,7 @@ struct App : ApplicationT<App>
                 }
             } catch (const hresult_error&) {}
 #ifdef STORE_PACKAGE
-            if (!state.empty() && widget && (widget.Pinned() || widget.Visible())) keepReaderActive(show);
+            if (!state.empty() && widget && (widget.Pinned() || widget.Visible() || hiddenByWidget)) keepReaderActive(show);
             bool hint=false;
             if (widget && state.empty()) {
                 try {hint=widget.GameBarDisplayMode()==XboxGameBarDisplayMode::Foreground;}
@@ -221,6 +259,7 @@ struct App : ApplicationT<App>
             if (!show && !state.empty()) show=!readFresh(folder+L"game-target.txt",2500).empty();
             const auto visibility = show ? Visibility::Visible : Visibility::Collapsed;
             if (digits.Visibility()!=visibility) digits.Visibility(visibility);
+            syncHost(show);
         }
         if (state != lastState) {
             auto color = Windows::UI::Color{255,55,235,93};
@@ -245,6 +284,8 @@ struct App : ApplicationT<App>
         const auto window = Window::Current();
         Frame frame;
         Canvas surface;
+        frame.IsHitTestVisible(false);
+        surface.IsHitTestVisible(false);
 #ifdef STORE_PACKAGE
         setupHint=TextBlock();
         setupHint.Text(L"시작 메뉴에서 Recording FPS Widget을 열어 OBS를 연결하세요.");
@@ -291,6 +332,9 @@ struct App : ApplicationT<App>
         window.Content(frame);
         if (args) {
             diagnostic("Connecting view to Game Bar");
+            hiddenByWidget = false;
+            changingHost = false;
+            hiddenActivity = nullptr;
             widget = XboxGameBarWidget(args,window.CoreWindow(),frame);
             diagnostic("Game Bar host connected");
             targets = XboxGameBarAppTargetTracker(widget);
@@ -303,6 +347,7 @@ struct App : ApplicationT<App>
         refresh();
         timer.Start();
         window.Activate();
+        if (args) window.CoreWindow().IsInputEnabled(false);
     }
 
     void OnActivated(const IActivatedEventArgs& args)

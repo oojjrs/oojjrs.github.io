@@ -1,6 +1,7 @@
 param([Parameter(Mandatory=$true)][string]$BuildFolder,[switch]$Store)
 $ErrorActionPreference='Stop'
 $out=[IO.Path]::GetFullPath($BuildFolder)
+$storeVersion='1.2.2.0'
 & "$PSScriptRoot\RestoreDependencies.ps1" $out
 $kit=Join-Path $out 'microsoft.windows.sdk.cpp\c'
 $sdkVersion='10.0.26100.0'
@@ -47,7 +48,7 @@ if($Store){
     $root.SetAttribute('IgnorableNamespaces','uap uap3 desktop rescap')
     $root.Identity.SetAttribute('Name','oojjrs.RecordingFPSWidget')
     $root.Identity.SetAttribute('Publisher','CN=26B39E80-A65E-42E2-8E09-6C63CB3CBB13')
-    $root.Identity.SetAttribute('Version','1.2.0.0')
+    $root.Identity.SetAttribute('Version',$storeVersion)
     $root.Properties.DisplayName='Recording FPS Widget'
     $root.Properties.PublisherDisplayName='oojjrs'
     $app=$root.Applications.Application
@@ -84,7 +85,7 @@ foreach($item in @(@('Store',50,50),@('Small',44,44),@('Tile',150,150),@('Splash
     $format.Dispose(); $brush.Dispose(); $font.Dispose(); $g.Dispose(); $im.Dispose()
 }
 Copy-Item -LiteralPath "$logos\Small.png" -Destination "$public\Fps.png"
-$package=if($Store){'Recording-FPS-Widget_1.2.0.0_x64.msix'}else{'OBS-FPS.msix'}
+$package=if($Store){"Recording-FPS-Widget_${storeVersion}_x64.msix"}else{'OBS-FPS.msix'}
 & "$tools\makeappx.exe" pack /o /d $stage /p "$out\$package"
 if($LASTEXITCODE){throw 'MSIX packaging failed'}
 if($Store){

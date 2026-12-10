@@ -3,7 +3,7 @@
          xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
          xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
          IgnorableNamespaces="uap uap3">
-  <Identity Name="OOJJRS.ObsFps" Publisher="CN=OOJJRS, OID.2.25.311729368913984317654407730594956997722=1" Version="1.0.5.0" ProcessorArchitecture="x64"/>
+  <Identity Name="OOJJRS.ObsFps" Publisher="CN=OOJJRS, OID.2.25.311729368913984317654407730594956997722=1" Version="1.0.7.0" ProcessorArchitecture="x64"/>
   <Properties>
     <DisplayName>OBS FPS</DisplayName><PublisherDisplayName>OOJJRS</PublisherDisplayName><Logo>Assets\Store.png</Logo>
   </Properties>
@@ -38,6 +38,7 @@
         <Path>Microsoft.Gaming.XboxGameBar.dll</Path>
         <ActivatableClass ActivatableClassId="Microsoft.Gaming.XboxGameBar.XboxGameBarWidget" ThreadingModel="both"/>
         <ActivatableClass ActivatableClassId="Microsoft.Gaming.XboxGameBar.XboxGameBarAppTargetTracker" ThreadingModel="both"/>
+        <ActivatableClass ActivatableClassId="Microsoft.Gaming.XboxGameBar.XboxGameBarWidgetActivity" ThreadingModel="both"/>
       </InProcessServer>
     </Extension>
   </Extensions>
