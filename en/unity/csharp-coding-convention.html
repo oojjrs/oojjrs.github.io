@@ -335,6 +335,8 @@ private void SetTargetFallback(Transform fallback)
 
 ### 08. Derived class names retain the inherited role
 
+Check the direct base type. Implementing interfaces and deriving from abstract classes or classes provided directly by Unity are allowed. Do not derive from a concrete project class without the user’s prior approval for that specific case, even if it derives from a Unity class. Prior approvals do not apply to new cases.
+
 Correct:
 
 ```csharp
@@ -344,7 +346,7 @@ public interface FunctionInterface
 
 private FunctionInterface _function;
 
-public class Some
+public abstract class Some
 {
 }
 
@@ -356,11 +358,11 @@ public sealed class FooFunction : FunctionInterface
 {
 }
 
-public class Bar
+public abstract class Bar
 {
 }
 
-public class FooBar : Bar
+public abstract class FooBar : Bar
 {
 }
 

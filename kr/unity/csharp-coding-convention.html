@@ -765,6 +765,7 @@ private void SetTargetFallback(Transform fallback)
         <div class="rule-index">08</div>
         <div class="rule-body">
           <h3>상속한 역할을 파생 클래스 이름에 남긴다</h3>
+          <p>상속 허용 여부는 직접 상속하는 타입을 기준으로 판단한다. 인터페이스 구현, 추상 클래스 구현, Unity가 직접 제공하는 클래스의 상속은 허용한다. 프로젝트의 구체 클래스는 Unity 클래스를 상속했더라도 건별로 사용자의 사전 허가를 받아야 상속할 수 있다. 기존 허가는 새 상속에 적용되지 않는다.</p>
           <div class="example-pair">
             <div class="example good">
               <div class="example-label">올바른 사용</div>
@@ -774,7 +775,7 @@ private void SetTargetFallback(Transform fallback)
 
 private FunctionInterface _function;
 
-public class Some
+public abstract class Some
 {
 }
 
@@ -786,11 +787,11 @@ public sealed class FooFunction : FunctionInterface
 {
 }
 
-public class Bar
+public abstract class Bar
 {
 }
 
-public class FooBar : Bar
+public abstract class FooBar : Bar
 {
 }
 
