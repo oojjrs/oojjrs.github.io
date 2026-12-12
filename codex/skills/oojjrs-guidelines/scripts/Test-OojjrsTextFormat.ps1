@@ -2,7 +2,11 @@ param(
     [Parameter(Mandatory = $true, Position = 0)]
     [string[]]$Path,
     [switch]$Recurse,
-    [switch]$Fix
+    [switch]$Fix,
+    [ValidateSet("UTF8NoBom", "UTF8-BOM", "UTF16LE-BOM", "UTF16BE-BOM", "UTF32LE-BOM", "UTF32BE-BOM")]
+    [string]$NewFileEncoding,
+    [ValidateSet("CRLF", "LF", "CR")]
+    [string]$NewFileLineEnding
 )
 
 $ErrorActionPreference = "Stop"
@@ -161,8 +165,11 @@ foreach ($file in $files | Sort-Object FullName -Unique) {
     }
 
     if ($null -eq $reference) {
-        $expectedEncoding = "UTF8NoBom"
-        $expectedLineEnding = "CRLF"
+        if (-not $NewFileEncoding -or -not $NewFileLineEnding) {
+            throw "For new files, supply -NewFileEncoding and -NewFileLineEnding from the loaded common rule 7: $($file.FullName)"
+        }
+        $expectedEncoding = $NewFileEncoding
+        $expectedLineEnding = $NewFileLineEnding
     } elseif (-not $reference.IsText) {
         continue
     } else {

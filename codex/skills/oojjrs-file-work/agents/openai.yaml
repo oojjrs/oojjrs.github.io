@@ -1,0 +1,4 @@
+interface:
+  display_name: "oojjrs File Work"
+  short_description: "Protect working files and prepare GitHub shell calls"
+  default_prompt: "Use $oojjrs-file-work to protect existing changes, handle text and temporary files, and apply the current GitHub access rule."

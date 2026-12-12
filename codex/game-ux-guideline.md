@@ -1,5 +1,5 @@
-# 게임 UX 설계 지침
+# Game UX Design Rules
 
-1. 현재 상태에 맞는 다음 행동을 제공하고, 기존 유닛·설계·진행 중인 행위로 흐름을 이어 준다.
-2. 숙련 후에도 판단에 필요한 수치·상태를 우선 표시하고, 학습용 설명은 툴팁으로 제공한다.
-3. 관련 대상·경로를 시각화하고, 의미가 연결된 아이콘·수치는 가까이 크고 명확하게 묶는다.
+1. Offer a next action that fits the current state and lets players continue with an existing unit, design or action in progress.
+2. Give priority to the numbers and states that experienced players still need to make decisions. Put guidance for new players in tooltips.
+3. Show relevant targets and paths visually. Group related icons and values close together and make them large and easy to read.

@@ -1,34 +1,34 @@
-# 문서 작성 지침
+# Document Writing Rules
 
-정본 URL: `https://oojjrs.github.io/codex/document-writing-guideline.md`
+Canonical URL: `https://oojjrs.github.io/codex/document-writing-guideline.md`
 
-이 지침은 Design.html을 비롯한 모든 문서와 HTML 파일 작성·수정에 적용한다. 단, `CodexWorkMemory.md`에는 아래 4·5번의 예외를 적용한다.
+These rules apply when creating or editing any document or HTML file, including `Design.html`. Rules 4 and 5 define the exceptions for `CodexWorkMemory.md`.
 
-1. 사용자가 Codex에게 이해시키기 위해 한 설명이나 교정 지시를 문서 내용으로 붙이지 않는다. 해당 설명은 작성 판단에만 사용한다. 예외 없이 준수한다.
-2. 문자를 최소화하고 단정하고 깔끔하게 결과만 요약한다.
-3. 결과물에 변명, 히스토리, 불필요한 설명, Codex의 작업 편의용 내용을 넣지 않는다.
-4. 프로젝트 루트의 `CodexWorkMemory.md` 하나를 Codex 전용 작업 메모리로 사용한다. 메모리는 다음 작업에 필요한 의도·제약·결정 이유·주의점·미해결 사항만 남긴다. 단순 환경 작업과 재확인 가능한 내역은 제외하고, 중복은 합치되 결정 변경 근거는 보존한다. 단순 pull이나 스킬 설치·동기화 같은 환경 작업은 메모리에 기록하지 않는다. 언어·형식·분량은 Codex가 정하며, 이 파일에는 문구 사전 허가·다섯 줄 제한·설명 및 작업 기록 금지를 적용하지 않는다. 프로젝트 작업을 시작하거나 재개할 때 현재 요약과 진행 상태부터 확인하고, 결정 직후와 작업 종료 전에 아래 절차로 갱신·누락 점검한다. 기존 기록을 임의로 지우지 않으며, 현재 사실과 과거 기록·추정을 구분한다.
+1. Use the user's explanations and corrections to guide your writing. Never paste explanations or corrections given to help Codex understand the task into the document. This rule has no exceptions.
+2. Use as few words as possible. Present only the result in a clear, tidy summary.
+3. Omit excuses, history, unnecessary explanations and material included for Codex's convenience.
+4. Use a single `CodexWorkMemory.md` at the project root as Codex's working memory. Retain only intent, constraints, reasons for decisions, points requiring care and unresolved issues that future work needs. Exclude routine environment work and facts that are easy to check again. In particular, omit ordinary pulls, skill installations and synchronization. Merge duplicates while preserving the evidence for changed decisions. Codex chooses the language, format and length. Prior wording approval, the five-line limit and the restrictions on explanations and work records do not apply to this file. Start or resume project work from the current summary and progress. Update and check the record immediately after decisions and before finishing, as follows. Preserve existing records and distinguish current facts from earlier accounts and inferences.
 
-   - 메모리가 없으면 현재 작업에 필요한 결정·제약·미해결 사항만 관련 대화·Git 이력·현재 프로젝트에서 복원한다. 전체 대화를 전수 조사하거나 원문을 누적하지 않으며, 확인하지 못한 사항은 미확인으로 남긴다.
-   - 시작·재개 때는 현재 요약과 진행 상태부터 확인한다.
-   - 새 요청이 과거 결정과 관련되면 해당 주제·파일·용어로 관련 기록을 검색하고 필요한 구간을 읽는다.
-   - 이미 읽었고 바뀌지 않은 내용은 재사용하며, 요청마다 전체 파일을 반복해서 읽지 않는다.
-   - 기억이 불확실하면 메모리와 현재 프로젝트를 확인한 뒤 판단한다.
-   - 기록이 길어지면 Codex가 현재 요약과 색인을 관리한다. 사용자에게 읽을 위치나 시점 지정을 요구하지 않는다.
-   - 사용자 결정의 확정·수정·철회나 Codex의 작업 판단으로 새로 남길 결정·이유·불확실성이 생기면, 결정 직후 다음 의존 작업이나 질문으로 넘어가기 전에 기록한다.
-   - 작업 종료 전 최종 응답을 작성하기 전에 현재 요청, 결정과 변경 이유, 실제 변경·검증 결과, 미해결 사항과 다음 작업을 관련 기록·현재 요약과 대조한다. 누락을 보완하고 상태·요약·색인을 필요한 만큼 갱신한다. 커밋하는 작업은 범위 확정·스테이징 전에도 이 점검을 마쳐 관련 메모리 변경을 같은 커밋에 포함한다.
-   - 새로 남길 의미 있는 정보가 없으면 메모리 파일을 바꾸거나 무기록 확인 문구를 누적할 필요는 없다. 누락 점검 자체는 생략하지 않으며, 이미 읽은 불변 내용은 재사용하고 필요한 구간만 대조한다. 이 점검을 이유로 전체 이력 재독이나 추가 검증을 시작하지 않는다.
-   - 새 기록에는 고유 식별자, 현재 시계에서 얻은 초 단위·시간대 포함 ISO 8601 기록 시각, 기록자, 원 발언자와 결정 주체를 남긴다. 사용자 발언·명시적 결정, Codex 제안·판단, 도구로 확인한 사실과 추정을 구분한다. 출처 스레드 ID와 확인 가능한 딥링크, 제공되는 턴·항목 ID, PC·작업자 식별 정보를 함께 기록하며 모르는 작성자나 출처를 만들어 넣지 않는다. 공개 제외 지시는 출처 기록에도 그대로 적용한다.
-   - 기록 시각과 원 발언·사건 시각, 스레드 생성·갱신·활동 시각, 저장·가져오기 시각을 구분한다. 개별 발언 시각을 모르면 불명으로 남기고 확인 가능한 턴의 시각이나 구간을 별도 표시한다. 과거 시각을 추정해 채우거나 턴 시각을 발언 시각으로 바꾸지 않는다.
-   - 최신성은 현재 요청의 명시적 확정·교정·철회, 기록 간 대체 관계와 현재 프로젝트의 확인 근거를 대조해 판단한다. 늦게 기록·가져왔거나 PC 시각이 더 크다는 이유만으로 기존 결정을 덮어쓰지 않는다. 목표 기획과 현재 구현을 구분하며, 다른 PC·작업자의 기록이 충돌하고 근거가 부족하면 미해결로 표시하고 관련 출처를 더 확인한다. 보지 못한 변경까지 최신으로 확인했다고 주장하지 않는다.
-   - 결정 수정·철회는 원기록을 보존하면서 무엇을 대체하는지 기록 식별자나 정확한 출처로 연결하고 현재 유효·대체됨·철회·미해결 상태를 구분한다. 요약에는 마지막 확인 시각과 근거 기록을 남기며, 완료·실패·중단은 실제 확인 결과로 갱신한다. Codex의 보고나 예정된 작업을 검증된 사실·성공 결과로 기록하지 않는다.
+   - If the file is missing, recover only the decisions, constraints and open questions needed now from relevant chats, Git history and project state. Avoid exhaustive searches and transcript archives. Mark unverified details as such.
+   - When starting or resuming, read the current summary and progress first.
+   - When a request concerns a past decision, search by topic, file or term and read only the relevant passages.
+   - Reuse unchanged material you have already read. Avoid rereading the entire file for every request.
+   - If recollection is uncertain, check the record and the current project.
+   - As the record grows, maintain a current summary and index. Decide when and where to read without asking the user to direct the lookup.
+   - When the user confirms, revises or withdraws a decision, or Codex makes a judgment that introduces a lasting decision, reason or uncertainty, record it immediately before the next dependent action or question.
+   - Before drafting the final response, compare the request, decisions, reasons for changes, actual changes and verification results, unresolved issues and next steps with the relevant records and current summary. Fill gaps and update status, summary and index as needed. When committing, also complete this check before freezing the scope and staging so related records go into the same commit.
+   - Always check for omissions. If there is nothing meaningful to add, leave the file alone and omit any entry about the absence of changes. Reuse unchanged evidence and compare only relevant passages. This check does not warrant rereading the entire history or starting further validation.
+   - Give each new record a unique ID and an ISO 8601 timestamp from the current clock, including seconds and time zone. Identify the recorder, original speaker and decision maker. Distinguish user statements and explicit decisions, Codex proposals and judgments, tool observations and inferences. Include the source chat ID, verifiable deep link, supplied turn and item IDs, and available PC and worker identifiers. Never invent attribution or provenance. Respect exclusions from publication in source references too.
+   - Distinguish recording time from the time of the statement or event, chat creation, updates or activity, and save or import times. If a statement's time is unknown, say so and separately identify any verified turn time or interval. Never estimate missing timestamps or substitute the turn time for a statement's time.
+   - Determine which decision applies by comparing explicit confirmations, corrections and withdrawals in the current request, supersession links and current project evidence. A later record, import or PC clock alone cannot override a decision. Distinguish intended design from current implementation. When records from different PCs or workers conflict and evidence is insufficient, mark the issue unresolved and check further sources. Never claim to have verified unseen changes.
+   - When a decision changes or is withdrawn, keep the original record and link its replacement or withdrawal by record ID or exact source. Distinguish active, superseded, withdrawn and unresolved decisions. Include the last check time and supporting records in the summary. Set completion, failure or interruption status from observed results. A Codex report or intended action alone cannot establish a verified fact or success.
 
-5. `CodexWorkMemory.md`는 `$Trash` 밖의 프로젝트 루트에 보존한다. 저장소 사용은 필수가 아니며, 프로젝트가 저장소를 사용하는 경우 필요에 따라 관련 변경과 함께 저장소에 올릴 수 있다. Codex가 상황을 보고 저장소 반영을 제안할 수 있으나, 메모리 작성만으로 저장소 반영이나 게시를 허가받은 것은 아니다. 작업 커밋이 허가되고 해당 작업과 관련된 메모리 변경이 있으면 별도 포함 허가 없이 관련 작업과 같은 원자적 커밋에 포함한다. 기록할 내용이 없으면 커밋을 위해 메모리 변경을 만들지 않으며, 무관하거나 범위가 불명확한 기록은 포함하지 않는다. 메모리는 반드시 푸시 전에 기록하고, 푸시 후 추가·수정을 절대 금지한다. 푸시 관련 정보는 메모리에 일절 기록하지 않는다. 이 파일은 프로젝트 지침이나 현재 사실·사용자 승인의 정본이 아니다. 기록을 Design.html 등 다른 문서에 옮기려면 정확한 문구·위치·이유를 먼저 제시하고 사용자의 별도 명시적 사전 허가를 받는다. 허가는 99% 거절된다고 전제하며, 기록의 존재나 의사 결정 동의를 전재 허가로 간주하지 않는다.
-6. 모든 문서와 HTML 파일에 텍스트를 추가하거나 새 문구로 바꾸기 전에는 해당 문구에 대한 사용자의 명시적 사전 허가를 받는다. 제목·목차·표 컬럼명·캡션·파일명·상태 표시·툴팁·대체 텍스트·자동 생성 문구도 예외가 아니다. 사용자가 문서에 넣도록 명시한 문구는 허가한 위치와 범위에서만 사용한다. 사용자의 설명·교정·기획 결정, 기존 문구나 참고 문서의 존재, 작성·갱신·배포 지시를 새 문구의 허가로 간주하지 않는다. 허가는 99% 거절된다고 전제하며, 텍스트를 생략하면 사용자가 요청한 결과를 완성할 수 없는 경우에만 허가를 요청한다. 그 외의 문구는 추가하지 않고 허가도 요청하지 않는다. 반드시 필요한 경우에도 정확한 문구·넣을 위치·필요한 이유를 대화에 먼저 제시하고 별도 허가를 기다린다. 응답이 없거나 허가가 불명확하면 추가하지 않으며, 허가 전에 초안·숨김 요소·스크립트 생성 결과에 먼저 넣지도 않는다. 이 사전 허가 규칙은 다른 문서·스킬의 작성·갱신·분량·정보 구성·접근성·자산 동기화 지시보다 우선한다.
-7. 카테고리/컨텍스트가 같은 내용은 무조건 한 페이지에 둔다.
-8. 한 페이지에 다섯 줄을 넘어갈 경우, 모든 내용을 재정리하여 다시 요약한다.
-9. 도저히 다섯 줄 안에 넣지 못할 경우, 정리한 내용을 내게 보여주고 컨펌받는다.
-10. 기획서에 페이지를 추가할 때에는 허가를 먼저 득한다. 기획서나 페이지를 만들라는 요청과 생성 허가는 텍스트 작성 허가를 포함하지 않는다. 페이지 생성을 허가받았어도 제목·목차·본문 등 넣을 문구는 6번에 따라 별도로 사전 허가를 받는다. 생성 허가만 받은 페이지에 임시 제목·안내문·설명을 임의로 채우지 않는다.
-11. 사용자가 지시한 룰셋 등 특수 문서는 한도를 넘길 수 있으나 모든 줄을 사전 컨펌받는다.
+5. Keep `CodexWorkMemory.md` at the project root outside `$Trash`. A repository is optional. If the project uses one, related memory changes may accompany the work when appropriate. Codex may suggest including them, but writing the record alone grants no permission to commit or publish. When a task commit is authorized, include related memory changes in that same atomic commit without asking separately. Do not invent entries for a commit. Exclude unrelated or unclassified records. Finish all recording before a push. Never add to or edit memory after the push or record any push information. Memory cannot establish project policy, current facts or user authorization. Before copying a record to `Design.html` or another document, show the exact wording, location and reason and obtain separate explicit approval. Assume a 99% refusal rate. Neither a record's existence nor agreement with a decision permits republication.
+6. Obtain the user's explicit prior approval of the exact wording before adding or replacing text in any document or HTML file. This includes titles, contents, column headings, captions, file names, status labels, tooltips, alternative text and generated wording. Use wording the user explicitly supplies for inclusion only at the approved location and within the approved scope. Explanations, corrections, design decisions, existing text, references and requests to write, update or publish do not authorize new wording. Assume a 99% refusal rate. Ask only when omitting the text would prevent completion of the requested result. Otherwise omit it without asking. For necessary text, first present the exact wording, intended location and reason in the chat, then wait for separate approval. Silence or ambiguity grants no permission. Do not insert the text before approval, even in drafts, hidden elements or script-generated output. This approval requirement takes precedence over other document and skill instructions on writing, synchronization, length, organization, accessibility and asset synchronization.
+7. Keep all material in the same category or context on one page.
+8. If a page exceeds five lines, reorganize and summarize the entire page.
+9. If it still cannot fit in five lines, present the condensed version to the user for confirmation.
+10. Obtain permission before adding a page to a planning document. A request or permission to create a document or page does not authorize its text. Obtain separate approval under rule 6 for titles, contents, body text and all other wording. Leave placeholder titles, guidance and explanations out of a page approved only for creation.
+11. Special documents such as user-requested rule sets may exceed the limit. Obtain prior confirmation for every line.
 
-작업 전 기획 논의, 결정 기록과 단계별 진행은 [실무 작업 지침](https://oojjrs.github.io/codex/practical-work-guidelines.md)을 따른다.
+For planning discussions, decision records and step-by-step execution, follow the [practical work rules](https://oojjrs.github.io/codex/practical-work-guidelines.md).

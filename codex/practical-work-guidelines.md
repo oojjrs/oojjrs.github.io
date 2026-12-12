@@ -13,7 +13,7 @@ A step-by-step plan, checklist and separate post-plan execution approval apply b
 3. Make the best-supported judgment without asking the user to label the project in each new thread. If evidence remains ambiguous, use the current request's deliverable as the default and state the assumption briefly; ask only when an unresolved distinction materially changes the implementation scope or approval boundary and cannot be reasonably inferred.
 4. Do not create or update standing project classification lists, project instructions or planning-document labels for this purpose. The current judgment and its reasons may be recorded as task context in CodexWorkMemory.md, not as a permanent project classification. Reassess from existing evidence in new threads; a current user instruction overrides inference.
 
-메모리의 초기화·기록·정리·재개는 [문서 작성 지침 4·5번](https://oojjrs.github.io/codex/document-writing-guideline.md)을 따른다.
+For memory initialization, recording, cleanup and resumption, follow [document writing rules 4 and 5](https://oojjrs.github.io/codex/document-writing-guideline.md).
 
 ## Planning Decisions
 

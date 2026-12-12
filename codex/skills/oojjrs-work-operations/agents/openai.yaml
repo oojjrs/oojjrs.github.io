@@ -1,0 +1,4 @@
+interface:
+  display_name: "oojjrs Work Operations"
+  short_description: "Record usage and coordinate workers and progress"
+  default_prompt: "Use $oojjrs-work-operations to record actual usage and apply the loaded delegation and progress rules."

@@ -1,12 +1,22 @@
 param(
     [string]$Destination,
-    [string]$SourceCommit
+    [string]$SourceCommit,
+    [ValidateNotNullOrEmpty()]
+    [ValidatePattern('^oojjrs-[a-z0-9-]+$')]
+    [string[]]$FirstUse
 )
 
 $ErrorActionPreference = "Stop"
 
 $RemoteRepository = "oojjrs/oojjrs.github.io"
 $RemoteBranch = "master"
+$automatic = $PSBoundParameters.ContainsKey("FirstUse")
+if ($MyInvocation.MyCommand.Name -eq "Sync-OojjrsSkills.ps1" -and -not $automatic) {
+    throw "The first-use helper requires -FirstUse and one or more managed skill names."
+}
+if ($automatic -and (-not $FirstUse.Count -or $SourceCommit)) {
+    throw "First use requires skill names and resolves the current official branch itself."
+}
 $LegacyAliases = @{
     "project-start-work" = "oojjrs-project-start-work"
     "project-finish-work" = "oojjrs-project-finish-work"
@@ -67,6 +77,17 @@ function Get-FileGitBlobSha1 {
 
 function Invoke-GitHubJson {
     param([string]$Uri)
+
+    if ($automatic -and (Get-Command gh.exe -CommandType Application -ErrorAction SilentlyContinue)) {
+        $arguments = @("api", "--hostname", "github.com", $Uri.Substring("https://api.github.com/".Length))
+        if ($Uri -match "/git/trees/[0-9a-f]{40}") { $arguments += @("--cache", "1h") }
+        try {
+            $json = & gh.exe @arguments 2>$null
+            if ($LASTEXITCODE -eq 0 -and $json) { return ($json -join "`n" | ConvertFrom-Json) }
+        } catch {
+            Write-Verbose "Using the public GitHub API for skill metadata."
+        }
+    }
 
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         $webClient = New-Object System.Net.WebClient
@@ -156,7 +177,11 @@ function Get-RemoteSkillManifest {
             continue
         }
 
-        $match = [System.Text.RegularExpressions.Regex]::Match([string]$entry.path, "^(oojjrs-[a-z0-9-]+)/(.+)$")
+        $installedPath = [string]$entry.path
+        if ($installedPath -ceq "install.ps1") {
+            $installedPath = "oojjrs-guidelines/scripts/Sync-OojjrsSkills.ps1"
+        }
+        $match = [System.Text.RegularExpressions.Regex]::Match($installedPath, "^(oojjrs-[a-z0-9-]+)/(.+)$")
         if (-not $match.Success) {
             continue
         }
@@ -195,6 +220,9 @@ function Get-RemoteSkillManifest {
             Size = [long]$entry.size
         }
     }
+    if (-not $seenPaths.ContainsKey("oojjrs-guidelines/scripts/Sync-OojjrsSkills.ps1")) {
+        throw "The official installer is missing from the skill tree."
+    }
     $files = @($files | Sort-Object RemotePath)
 
     foreach ($skillName in $skillNames) {
@@ -207,7 +235,7 @@ function Get-RemoteSkillManifest {
         Commit = $commitSha
         Skills = $skillNames
         Files = $files
-        RawBaseUrl = "https://raw.githubusercontent.com/$RemoteRepository/$commitSha/codex/skills"
+        RawBaseUrl = "https://raw.githubusercontent.com/$RemoteRepository/$commitSha"
     }
 }
 
@@ -300,119 +328,192 @@ if (-not $Destination -or $Destination -eq $destinationDriveRoot) {
 
 Assert-NoReparsePointInPath -Path $Destination
 New-Item -ItemType Directory -Force -Path $Destination | Out-Null
-Assert-NoReparsePointsInTree -Directory $Destination
 $destinationRoot = $Destination + [System.IO.Path]::DirectorySeparatorChar
-$manifest = Get-RemoteSkillManifest
-$managedSkills = @{}
-$filesBySkill = @{}
-foreach ($skillName in $manifest.Skills) {
-    $managedSkills[$skillName] = $true
-    $filesBySkill[$skillName] = @()
-}
-foreach ($remoteFile in $manifest.Files) {
-    $filesBySkill[$remoteFile.SkillName] += $remoteFile
-}
 
-$unchangedCount = 0
-$pendingUpdates = @()
-$downloadClient = New-Object System.Net.WebClient
-try {
-    $downloadClient.Headers["User-Agent"] = "oojjrs-skill-installer"
+function Invoke-SkillRefresh {
+    if (-not $automatic) { Assert-NoReparsePointsInTree $Destination }
+    $manifest = Get-RemoteSkillManifest
+    if ($automatic) {
+        foreach ($name in $requested) {
+            if ($name -cnotin $manifest.Skills) { throw "Skill '$name' is not active at $($manifest.Commit)." }
+        }
+    }
+    $managedSkills = @{}
+    $filesBySkill = @{}
+    foreach ($skillName in $manifest.Skills) {
+        if ($automatic) {
+            $directory = Join-Path $Destination $skillName
+            Assert-NoReparsePointInPath $directory
+            if ([System.IO.Directory]::Exists($directory)) { Assert-NoReparsePointsInTree $directory }
+        }
+        $managedSkills[$skillName] = $true
+        $filesBySkill[$skillName] = @()
+    }
     foreach ($remoteFile in $manifest.Files) {
-        $skillDir = Get-ContainedPath -RootPrefix $destinationRoot -Candidate (Join-Path $Destination $remoteFile.SkillName) -Operation "manage a skill"
-        $relativeLocalPath = $remoteFile.RelativePath -replace "/", [System.IO.Path]::DirectorySeparatorChar
-        $localPath = Get-ContainedPath -RootPrefix $destinationRoot -Candidate (Join-Path $skillDir $relativeLocalPath) -Operation "manage a skill file"
-        $localItem = Get-Item -LiteralPath $localPath -Force -ErrorAction SilentlyContinue
+        $filesBySkill[$remoteFile.SkillName] += $remoteFile
+    }
 
-        if ($localItem -and -not $localItem.PSIsContainer -and
-            $localItem.Length -eq $remoteFile.Size -and
-            (Get-FileGitBlobSha1 -Path $localPath) -eq $remoteFile.Sha) {
-            $unchangedCount++
-            continue
+    $unchangedCount = 0
+    $pendingUpdates = @()
+    $downloadClient = New-Object System.Net.WebClient
+    try {
+        $downloadClient.Headers["User-Agent"] = "oojjrs-skill-installer"
+        foreach ($remoteFile in $manifest.Files) {
+            $skillDir = Get-ContainedPath -RootPrefix $destinationRoot -Candidate (Join-Path $Destination $remoteFile.SkillName) -Operation "manage a skill"
+            $relativeLocalPath = $remoteFile.RelativePath -replace "/", [System.IO.Path]::DirectorySeparatorChar
+            $localPath = Get-ContainedPath -RootPrefix $destinationRoot -Candidate (Join-Path $skillDir $relativeLocalPath) -Operation "manage a skill file"
+            $localItem = Get-Item -LiteralPath $localPath -Force -ErrorAction SilentlyContinue
+
+            if ($localItem -and -not $localItem.PSIsContainer -and
+                $localItem.Length -eq $remoteFile.Size -and
+                (Get-FileGitBlobSha1 -Path $localPath) -eq $remoteFile.Sha) {
+                $unchangedCount++
+                continue
+            }
+
+            if ($automatic -and $remoteFile.SkillName -notin $requested) { continue }
+            if ($automatic -and $localItem -and $localItem.PSIsContainer) {
+                throw "A directory occupies the managed file path '$localPath'."
+            }
+
+            $encodedPath = (($remoteFile.RemotePath.Split('/') | ForEach-Object { [System.Uri]::EscapeDataString($_) }) -join "/")
+            $bytes = $downloadClient.DownloadData("$($manifest.RawBaseUrl)/$encodedPath")
+            if ($bytes.LongLength -ne $remoteFile.Size -or (Get-BytesGitBlobSha1 -Bytes $bytes) -ne $remoteFile.Sha) {
+                throw "Git blob verification failed for '$($remoteFile.RemotePath)'; no skill files were changed."
+            }
+
+            $pendingUpdates += [pscustomobject]@{
+                LocalPath = $localPath
+                Bytes = $bytes
+                Sha = $remoteFile.Sha
+            }
+        }
+    } finally {
+        $downloadClient.Dispose()
+    }
+
+    foreach ($update in $pendingUpdates) {
+        $existingItem = Get-Item -LiteralPath $update.LocalPath -Force -ErrorAction SilentlyContinue
+        if ($existingItem -and $existingItem.PSIsContainer) {
+            if ($automatic) { throw "Cannot replace a directory during automatic refresh." }
+            Remove-Item -LiteralPath $update.LocalPath -Recurse -Force
         }
 
-        $encodedPath = (($remoteFile.RelativePath.Split('/') | ForEach-Object { [System.Uri]::EscapeDataString($_) }) -join "/")
-        $bytes = $downloadClient.DownloadData("$($manifest.RawBaseUrl)/$($remoteFile.SkillName)/$encodedPath")
-        if ($bytes.LongLength -ne $remoteFile.Size -or (Get-BytesGitBlobSha1 -Bytes $bytes) -ne $remoteFile.Sha) {
-            throw "Git blob verification failed for '$($remoteFile.RemotePath)'; no skill files were changed."
+        $localDir = Split-Path -Parent $update.LocalPath
+        New-Item -ItemType Directory -Force -Path $localDir | Out-Null
+        if ($automatic) {
+            $temporaryPath = Join-Path $localDir ([System.IO.Path]::GetRandomFileName())
+            try {
+                [System.IO.File]::WriteAllBytes($temporaryPath, $update.Bytes)
+                if ($existingItem) {
+                    [System.IO.File]::Replace($temporaryPath, $update.LocalPath, [System.Management.Automation.Language.NullString]::Value)
+                } else {
+                    [System.IO.File]::Move($temporaryPath, $update.LocalPath)
+                }
+            } finally {
+                if ([System.IO.File]::Exists($temporaryPath)) { [System.IO.File]::Delete($temporaryPath) }
+            }
+        } else {
+            [System.IO.File]::WriteAllBytes($update.LocalPath, $update.Bytes)
         }
-
-        $pendingUpdates += [pscustomobject]@{
-            LocalPath = $localPath
-            Bytes = $bytes
-            Sha = $remoteFile.Sha
-        }
-    }
-} finally {
-    $downloadClient.Dispose()
-}
-
-foreach ($update in $pendingUpdates) {
-    $existingItem = Get-Item -LiteralPath $update.LocalPath -Force -ErrorAction SilentlyContinue
-    if ($existingItem -and $existingItem.PSIsContainer) {
-        Remove-Item -LiteralPath $update.LocalPath -Recurse -Force
-    }
-
-    $localDir = Split-Path -Parent $update.LocalPath
-    New-Item -ItemType Directory -Force -Path $localDir | Out-Null
-    [System.IO.File]::WriteAllBytes($update.LocalPath, $update.Bytes)
-    if ((Get-FileGitBlobSha1 -Path $update.LocalPath) -ne $update.Sha) {
-        throw "Git blob verification failed after writing '$($update.LocalPath)'."
-    }
-}
-
-$staleFileCount = 0
-foreach ($skillName in $manifest.Skills) {
-    $skillDir = Get-ContainedPath -RootPrefix $destinationRoot -Candidate (Join-Path $Destination $skillName) -Operation "clean a skill"
-    $skillRoot = $skillDir.TrimEnd($separators) + [System.IO.Path]::DirectorySeparatorChar
-    $expectedPaths = @{}
-    foreach ($remoteFile in $filesBySkill[$skillName]) {
-        $expectedPaths[$remoteFile.RelativePath -replace "/", [System.IO.Path]::DirectorySeparatorChar] = $true
-    }
-
-    foreach ($installedFile in @(Get-ChildItem -LiteralPath $skillDir -File -Recurse -Force)) {
-        $relativeInstalledPath = $installedFile.FullName.Substring($skillRoot.Length)
-        if ($expectedPaths.ContainsKey($relativeInstalledPath)) {
-            continue
-        }
-
-        $unexpectedPath = Get-ContainedPath -RootPrefix $skillRoot -Candidate $installedFile.FullName -Operation "remove a stale skill file"
-        Remove-Item -LiteralPath $unexpectedPath -Force
-        $staleFileCount++
-    }
-
-    foreach ($installedDirectory in @(Get-ChildItem -LiteralPath $skillDir -Directory -Recurse -Force | Sort-Object FullName -Descending)) {
-        if (@(Get-ChildItem -LiteralPath $installedDirectory.FullName -Force).Count -eq 0) {
-            Remove-Item -LiteralPath $installedDirectory.FullName -Force
+        if ((Get-FileGitBlobSha1 -Path $update.LocalPath) -ne $update.Sha) {
+            throw "Git blob verification failed after writing '$($update.LocalPath)'."
         }
     }
-}
 
-$staleSkillCount = 0
-foreach ($legacyName in (@($LegacyAliases.Keys) + @("2d-sprite-animation", "github-project-board"))) {
-    $legacyDir = Get-ContainedPath -RootPrefix $destinationRoot -Candidate (Join-Path $Destination $legacyName) -Operation "remove a retired skill alias"
-    if (Test-Path -LiteralPath $legacyDir) {
-        Remove-Item -LiteralPath $legacyDir -Recurse -Force
+    if ($automatic) {
+        $checked = @($previous + $requested | Sort-Object -Unique)
+        if ($receipt) { [System.IO.File]::WriteAllLines($receipt, [string[]]$checked) }
+        Write-Output "skills: $($requested -join ',') checked; $($pendingUpdates.Count) files updated"
+        return
+    }
+
+    $staleFileCount = 0
+    foreach ($skillName in $manifest.Skills) {
+        $skillDir = Get-ContainedPath -RootPrefix $destinationRoot -Candidate (Join-Path $Destination $skillName) -Operation "clean a skill"
+        $skillRoot = $skillDir.TrimEnd($separators) + [System.IO.Path]::DirectorySeparatorChar
+        $expectedPaths = @{}
+        foreach ($remoteFile in $filesBySkill[$skillName]) {
+            $expectedPaths[$remoteFile.RelativePath -replace "/", [System.IO.Path]::DirectorySeparatorChar] = $true
+        }
+
+        foreach ($installedFile in @(Get-ChildItem -LiteralPath $skillDir -File -Recurse -Force)) {
+            $relativeInstalledPath = $installedFile.FullName.Substring($skillRoot.Length)
+            if ($expectedPaths.ContainsKey($relativeInstalledPath)) {
+                continue
+            }
+
+            $unexpectedPath = Get-ContainedPath -RootPrefix $skillRoot -Candidate $installedFile.FullName -Operation "remove a stale skill file"
+            Remove-Item -LiteralPath $unexpectedPath -Force
+            $staleFileCount++
+        }
+
+        foreach ($installedDirectory in @(Get-ChildItem -LiteralPath $skillDir -Directory -Recurse -Force | Sort-Object FullName -Descending)) {
+            if (@(Get-ChildItem -LiteralPath $installedDirectory.FullName -Force).Count -eq 0) {
+                Remove-Item -LiteralPath $installedDirectory.FullName -Force
+            }
+        }
+    }
+
+    $staleSkillCount = 0
+    foreach ($legacyName in (@($LegacyAliases.Keys) + @("2d-sprite-animation", "github-project-board"))) {
+        $legacyDir = Get-ContainedPath -RootPrefix $destinationRoot -Candidate (Join-Path $Destination $legacyName) -Operation "remove a retired skill alias"
+        if (Test-Path -LiteralPath $legacyDir) {
+            Remove-Item -LiteralPath $legacyDir -Recurse -Force
+            $staleSkillCount++
+        }
+    }
+
+    foreach ($staleSkillDirectory in @(
+        Get-ChildItem -LiteralPath $Destination -Directory -Force |
+            Where-Object { $_.Name -like "oojjrs-*" -and -not $managedSkills.ContainsKey($_.Name) }
+    )) {
+        $stalePath = Get-ContainedPath -RootPrefix $destinationRoot -Candidate $staleSkillDirectory.FullName -Operation "remove a retired skill"
+        Remove-Item -LiteralPath $stalePath -Recurse -Force
         $staleSkillCount++
     }
-}
 
-foreach ($staleSkillDirectory in @(
-    Get-ChildItem -LiteralPath $Destination -Directory -Force |
-        Where-Object { $_.Name -like "oojjrs-*" -and -not $managedSkills.ContainsKey($_.Name) }
-)) {
-    $stalePath = Get-ContainedPath -RootPrefix $destinationRoot -Candidate $staleSkillDirectory.FullName -Operation "remove a retired skill"
-    Remove-Item -LiteralPath $stalePath -Recurse -Force
-    $staleSkillCount++
-}
-
-foreach ($skillName in $ToolDependencies.Keys) {
-    if (-not $managedSkills.ContainsKey($skillName)) {
-        continue
+    foreach ($skillName in $ToolDependencies.Keys) {
+        if (-not $managedSkills.ContainsKey($skillName)) {
+            continue
+        }
+        foreach ($tool in $ToolDependencies[$skillName]) {
+            Install-ToolDependency $tool
+        }
     }
-    foreach ($tool in $ToolDependencies[$skillName]) {
-        Install-ToolDependency $tool
-    }
+
+    Write-Host "Skill sync at $($manifest.Commit): $($manifest.Skills.Count) skills and $($manifest.Files.Count) files checked; $($pendingUpdates.Count) downloaded, $unchangedCount unchanged; $staleFileCount stale files and $staleSkillCount stale skill folders removed."
 }
 
-Write-Host "Skill sync at $($manifest.Commit): $($manifest.Skills.Count) skills and $($manifest.Files.Count) files checked; $($pendingUpdates.Count) downloaded, $unchangedCount unchanged; $staleFileCount stale files and $staleSkillCount stale skill folders removed."
+$lockName = "oojjrs-sync-" + (Get-BytesGitBlobSha1 ([Text.Encoding]::UTF8.GetBytes($Destination.ToUpperInvariant())))
+$mutex = [System.Threading.Mutex]::new($false, $lockName)
+$locked = $false
+try {
+    try { $locked = $mutex.WaitOne(30000) } catch [System.Threading.AbandonedMutexException] { $locked = $true }
+    if (-not $locked) { throw "Another skill refresh is still in progress." }
+
+    if ($automatic) {
+        $previous = @()
+        $receipt = $null
+        $thread = $env:CODEX_THREAD_ID
+        if (-not $thread) { $thread = $env:CODEX_SESSION_ID }
+        if ($thread) {
+            $key = Get-BytesGitBlobSha1 ([Text.Encoding]::UTF8.GetBytes($thread))
+            $stateDir = Join-Path $Destination ".oojjrs-first-use"
+            $receipt = Join-Path $stateDir $key
+            Assert-NoReparsePointInPath $receipt
+            [void][System.IO.Directory]::CreateDirectory($stateDir)
+            if ([System.IO.File]::Exists($receipt)) {
+                $previous = @([System.IO.File]::ReadAllLines($receipt) | Where-Object { $_ -cmatch '^oojjrs-[a-z0-9-]+$' })
+            }
+        }
+        $requested = @($FirstUse | Sort-Object -Unique | Where-Object {
+            $_ -cnotin $previous -or -not [System.IO.File]::Exists((Join-Path $Destination "$_/SKILL.md"))
+        })
+        if (-not $requested.Count) { return }
+    }
+    Invoke-SkillRefresh
+} finally {
+    if ($locked) { $mutex.ReleaseMutex() }
+    $mutex.Dispose()
+}

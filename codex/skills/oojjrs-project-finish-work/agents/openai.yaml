@@ -1,4 +1,4 @@
 interface:
   display_name: "oojjrs Project Finish Work"
   short_description: "Complete requested Git or publication actions"
-  default_prompt: "Use $oojjrs-project-finish-work only for Git or publication actions explicitly authorized by the current request; carry the most recently reviewed uncommitted scope forward, reconcile current changes by semantic task role before freezing, stage eligible existing bytes unchanged, preserve unrelated work, and perform each triggered check once. 메모리의 초기화·기록·정리·재개는 [문서 작성 지침 4·5번](https://oojjrs.github.io/codex/document-writing-guideline.md)을 따른다. An explicitly requested standalone memory task may have its own commit."
+  default_prompt: "Use $oojjrs-project-finish-work for the authorized Git or publication outcome. Apply the loaded rules to reconcile scope, verify the target, stage eligible changes, check identity and confirm the result."

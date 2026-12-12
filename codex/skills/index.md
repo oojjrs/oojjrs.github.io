@@ -10,26 +10,26 @@ $oojjrs-guidelines
 
 ## Minimal Stack
 
-```text
-$oojjrs-guidelines
-+ [primary domain: zero or one most-specific match]
-+ [helper: only after its condition is confirmed]
-+ [$oojjrs-project-finish-work: authorized local stage/commit or external completion]
-```
+`$oojjrs-guidelines` is the entry point. It reads the [canonical work rules](https://oojjrs.github.io/codex/common-work-guidelines.md) and evaluates them on each request. The live rules own applicability, permissions, exceptions and limits. This index identifies procedure owners.
 
-- Ordinary conversation, factual Q&A, translation, and rewriting: use no operational workflow unless reviewing the rules themselves.
-- Read-only review or diagnosis: guidelines only when shared work rules matter, then the smallest non-overlapping read-only domains sequentially; no completion workflow.
-- Local repository edits: guidelines once, protect pre-existing or concurrent work outside the current task, use one primary domain at a time when needed, then one check-only exact-file format pass and one scoped diff review. Leave finished changes unstaged and uncommitted for user review unless the current request explicitly authorizes Git completion.
-- Follow the [common work rules](https://oojjrs.github.io/codex/common-work-guidelines.md) for Git authorization, scope, synchronization, and commit messages.
-- Builds, tests, runtime servers, browsers, and new tests require a request that targets that execution surface and an independent oracle. Rendered layout work targets the rendered surface and may use Visual QA.
-- Required cross-domain public references are not parent skills: when their trigger matches, load them separately and follow them. In particular, the validation guideline controls validation scope, execution-surface authority, oracle selection, budget, retries, and reporting; a domain may add only a narrower check or stricter safety limit.
-- Split genuinely independent deliverables into sequential phases instead of preloading several primary domains.
+| Area | Rules | Procedure |
+| --- | --- | --- |
+| Requests and replies | 3, 4, 9, 12, 23 | `$oojjrs-guidelines` |
+| Files and GitHub shell access | 1, 7, 8, 17 | `$oojjrs-file-work` |
+| Authorized Git and publication | 5, 11 | `$oojjrs-project-finish-work` |
+| Workers, progress and usage | 18, 20, 21 | `$oojjrs-work-operations` |
+
+Apply the other rules directly. Use only the applicable steps of each procedure. The core skill checks permission before any action. A request for review or an ordinary local edit does not activate Git completion.
+
+Select one primary domain at a time and add helpers only at their entry points. Share scope evidence and validation results across phases.
 
 ## Routing Matrix
 
 | Role | Skill | Load when | Exclusions and precedence |
 |---|---|---|---|
-| Core | `$oojjrs-guidelines` | Whenever host instructions name it, or when actual work needs the shared rules | Apply the operational workflow only to actual work; fetch the canonical URL once |
+| Core | `$oojjrs-guidelines` | Host instructions name it, or the shared rules are needed | Reuse the loaded body and reassess applicability on every request, including chat replies |
+| Helper | `$oojjrs-file-work` | Protecting existing work, handling text or temporary files, or preparing a GitHub shell request | Use the overlap helper only if isolation is ambiguous. Git completion requires separate authority |
+| Helper | `$oojjrs-work-operations` | Recording actual usage, coordinating agents or monitoring a long-running process | Reuse the helper across uses. Recording alone never justifies delegation |
 | Lifecycle | `$oojjrs-project-finish-work` | Explicitly authorized local stage/commit, push, deploy, release, publication, or destructive Git completion | Do not load for ordinary edits left uncommitted for user review; run only triggered checks once and omit inactive gates |
 | Helper | `$oojjrs-dirty-worktree-scope-split` | Target changes overlap existing hunks or safe stage/commit isolation is ambiguous | Mere dirty status is insufficient; dirty provenance diagnosis uses Windows forensics |
 | Helper | `$oojjrs-visual-qa` | Rendered visual evidence is the request or a materially necessary validation gate | Do not auto-add after every visual-file edit |
@@ -53,8 +53,8 @@ $oojjrs-guidelines
 | Domain | `$oojjrs-unity-input-actions-workflow` | Creating, changing, renaming, removing, or diagnosing Unity Input System action assets, maps, actions, bindings, control schemes, or generated wrappers | Official Unity CLI only; owns `.inputactions` changes and wrapper regeneration, while application behavior and hotkey presentation stay separately scoped |
 | Domain | `$oojjrs-unity-localization-string-table-workflow` | Adding, renaming, migrating, or auditing Unity Localization string-table keys and locale entries | Owns StringTable integrity and its Unity asset safety; not for ordinary translation, UI layout, or unrelated assets |
 | Domain | `$oojjrs-unity-csharp-entity-workflow` | Unity Entity/Data/Record/Manager additions and integrations | Classify Record-only, Data-and-Record, or Data-only first; ask about ReferenceIndex whenever Data is requested |
-| Domain | `$oojjrs-unity-animation-asset-workflow` | AnimationClip, AnimatorController, override-controller, curve, state, transition, parameter, or binding mutation | Official Unity CLI only; prefab wiring uses the separately approved prefab workflow |
-| Domain | `$oojjrs-unity-prefab-edit-workflow` | Creating or mutating prefab hierarchy, components, fields, overrides, references, or asset location | Requires exact target and operation approval before official Unity CLI mutation; never direct YAML |
+| Domain | `$oojjrs-unity-animation-asset-workflow` | AnimationClip, AnimatorController, override-controller, curve, state, transition, parameter, or binding mutation | Official Unity CLI only; prefab wiring uses the prefab workflow |
+| Domain | `$oojjrs-unity-prefab-edit-workflow` | Creating or mutating prefab hierarchy, components, fields, overrides, references, or asset location | Official Unity CLI mutation; never direct YAML |
 | Domain | `$oojjrs-unity-prefab-guid-usage-lookup` | Read-only Unity serialized reference/GUID tracing | No completion workflow for read-only lookup |
 | Domain | `$oojjrs-image-first-art-workflow` | General new or revised raster art and visual assets | Not for 2D animation or a more-specific project art pipeline |
 | Domain | `$oojjrs-crude-doodle-meme` | User asks to create a 짤, reaction image, or crude gag doodle in the user's established style | Owns the meme's visual and comedy language; use image-first art as its generation helper |
@@ -68,16 +68,11 @@ $oojjrs-guidelines
 
 ## Conditional Public References
 
-These are documents, not additional primary skills. Load only when the task matches:
+Use rule 4 of the [canonical work rules](https://oojjrs.github.io/codex/common-work-guidelines.md) for the complete list of shared references and their exact entry points. The validation rules control validation across domains. Reading a reference does not grant permission to execute a task.
 
-- before Unity work and Unity workflow selection: `https://oojjrs.github.io/codex/unity-work-guidelines.md`
-- before creating or editing documents: `https://oojjrs.github.io/codex/document-writing-guideline.md`
-- before Unity C# product/service implementation, pre-work planning or requested step-by-step execution: `https://oojjrs.github.io/codex/practical-work-guidelines.md`; a saved plan, checklist and post-plan execution approval apply by default to Unity C# implementation of end-user products/services. Reusable libraries and non-Unity work use this workflow only when requested. Infer applicability from current work and existing evidence without routine classification questions or saved project classifications; other work proceeds within existing authorization.
+Additional domain references:
 
-- immediately before the first validation step when a task changes files or external state or requests validation; controls validation scope, build/test authority, oracle selection, budget, retries, and reporting across domains: `https://oojjrs.github.io/codex/validation-guideline.md`
-- application/business-layer first-party naming: `https://oojjrs.github.io/codex/semantic-layer-naming-guideline.md`
 - Unity C# code: `https://oojjrs.github.io/codex/unity-csharp-coding-convention.md`
-- first-party logs: `https://oojjrs.github.io/codex/logging-guideline.md`
 - `Design.html`: `https://oojjrs.github.io/codex/guideline-design-generation.review.md`
 - GitHub-facing README: `https://oojjrs.github.io/codex/guideline-readme-generation.review.md`
 
@@ -95,10 +90,23 @@ Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $path
 powershell -ExecutionPolicy Bypass -File $path -SourceCommit $commit
 ```
 
-Every install or refresh checks the complete active official `oojjrs-*` skill set discovered under `codex/skills` from one pinned GitHub commit. It downloads and writes only missing or changed files, leaves matching files untouched, verifies Git blob hashes, and removes installed skills disabled or deleted upstream. Preserved disabled sources under `codex/skills-disabled` are not installed or automatically discovered. New, disabled, reactivated, or removed skills are discovered from their source location rather than maintained in a fixed installer list. Default destination is `$CODEX_HOME/skills`, or `~/.codex/skills` when `$CODEX_HOME` is unset.
+Every full install or explicit refresh checks the complete active official `oojjrs-*` skill set discovered under `codex/skills` from one pinned GitHub commit. It downloads and writes only missing or changed files, leaves matching files untouched, verifies Git blob hashes, and removes installed skills disabled or deleted upstream. Preserved disabled sources under `codex/skills-disabled` are not installed or automatically discovered. New, disabled, reactivated, or removed skills are discovered from their source location rather than maintained in a fixed installer list. Default destination is `$CODEX_HOME/skills`, or `~/.codex/skills` when `$CODEX_HOME` is unset.
 
-`oojjrs-guidelines` installs both scripts:
+### First use in a chat
 
+After the canonical read, check the core skill and usage helper together. Before using each additional managed skill, pass its name to the same command. Run these commands under common rule 17. An example from the installed `oojjrs-guidelines` directory follows.
+
+```powershell
+.\scripts\Sync-OojjrsSkills.ps1 -FirstUse oojjrs-guidelines,oojjrs-work-operations
+```
+
+For the first-use bootstrap on an older installation, resolve the current official commit and download `install.ps1` as above. Use a task-owned path under the project's `$Trash` directory. Replace the final installation command with `& $path -FirstUse oojjrs-guidelines,oojjrs-work-operations`. The updater resolves the active branch for each new check. Never run the full installation command as an automatic fallback.
+
+The updater checks the complete active manifest at one commit. Only missing or changed files for the skills in use are downloaded and written. Automatic checks do not clean up files or install external tools. A retired skill is unavailable even if a local copy remains. A full explicit refresh handles cleanup. A successful check records only skill names under `skills/.oojjrs-first-use/` using a hash of the chat ID. A failed check is retried on the next use.
+
+`oojjrs-guidelines` installs these scripts:
+
+- `Sync-OojjrsSkills.ps1` is the verified copy of `codex/skills/install.ps1` distributed by the installer. It requires `-FirstUse` when invoked under this name.
 - `Read-OojjrsGuidelines.ps1` directly fetches only the canonical common-rules URL, rejects a different final URL, and reports the fetched body's `active-sha256`. It has no local or cache fallback.
 - `Test-OojjrsTextFormat.ps1` checks exact touched files once against their tracked encoding/EOL state and never auto-normalizes a mixed-EOL original. Use check-only mode by default; `-Fix` already verifies its own write.
 
@@ -106,44 +114,46 @@ The repository file `codex/common-work-guidelines.md` is the publication source.
 
 ## Skill URLs
 
-- `oojjrs-guidelines`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-guidelines/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-guidelines/SKILL.md)
-- `oojjrs-project-finish-work`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-project-finish-work/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-project-finish-work/SKILL.md)
-- `oojjrs-dirty-worktree-scope-split`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-dirty-worktree-scope-split/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-dirty-worktree-scope-split/SKILL.md)
-- `oojjrs-visual-qa`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-visual-qa/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-visual-qa/SKILL.md)
-- `oojjrs-multi-repo-integration-workflow`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-multi-repo-integration-workflow/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-multi-repo-integration-workflow/SKILL.md)
-- `oojjrs-project-design-document-router`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-project-design-document-router/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-project-design-document-router/SKILL.md)
-- `oojjrs-design-html-builder`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-design-html-builder/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-design-html-builder/SKILL.md)
-- `oojjrs-readme-doc-generation`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-readme-doc-generation/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-readme-doc-generation/SKILL.md)
-- `oojjrs-guideline-maintenance`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-guideline-maintenance/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-guideline-maintenance/SKILL.md)
-- `oojjrs-unity-csharp-convention-maintenance`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-unity-csharp-convention-maintenance/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-csharp-convention-maintenance/SKILL.md)
-- `oojjrs-skill-maintenance`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-skill-maintenance/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-skill-maintenance/SKILL.md)
-- `oojjrs-codex-work-incident-forensics`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-codex-work-incident-forensics/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-codex-work-incident-forensics/SKILL.md)
-- `oojjrs-run-dhlottery-buyer`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-run-dhlottery-buyer/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-run-dhlottery-buyer/SKILL.md)
-- `oojjrs-steamworks`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-steamworks/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-steamworks/SKILL.md)
-- `oojjrs-unity-package-code-change-workflow`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-unity-package-code-change-workflow/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-package-code-change-workflow/SKILL.md)
-- `oojjrs-unity-package-docset-maintenance`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-unity-package-docset-maintenance/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-package-docset-maintenance/SKILL.md)
-- `oojjrs-unity-package-src-migration`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-unity-package-src-migration/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-package-src-migration/SKILL.md)
-- `oojjrs-unity-package-release`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-unity-package-release/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-package-release/SKILL.md)
-- `oojjrs-unity-asset-safety`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-unity-asset-safety/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-asset-safety/SKILL.md)
-- `oojjrs-unity-input-actions-workflow`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-unity-input-actions-workflow/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-input-actions-workflow/SKILL.md)
-- `oojjrs-unity-localization-string-table-workflow`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-unity-localization-string-table-workflow/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-localization-string-table-workflow/SKILL.md)
-- `oojjrs-unity-csharp-entity-workflow`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-unity-csharp-entity-workflow/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-csharp-entity-workflow/SKILL.md)
-- `oojjrs-unity-animation-asset-workflow`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-unity-animation-asset-workflow/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-animation-asset-workflow/SKILL.md)
-- `oojjrs-unity-prefab-edit-workflow`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-unity-prefab-edit-workflow/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-prefab-edit-workflow/SKILL.md)
-- `oojjrs-unity-prefab-guid-usage-lookup`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-unity-prefab-guid-usage-lookup/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-prefab-guid-usage-lookup/SKILL.md)
-- `oojjrs-image-first-art-workflow`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-image-first-art-workflow/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-image-first-art-workflow/SKILL.md)
-- `oojjrs-crude-doodle-meme`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-crude-doodle-meme/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-crude-doodle-meme/SKILL.md)
-- `oojjrs-mines-art-asset-pipeline`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-mines-art-asset-pipeline/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-mines-art-asset-pipeline/SKILL.md)
-- `oojjrs-game-audio-asset-workflow`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-game-audio-asset-workflow/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-game-audio-asset-workflow/SKILL.md)
-- `oojjrs-elevenlabs-sound-effects`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-elevenlabs-sound-effects/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-elevenlabs-sound-effects/SKILL.md)
-- `oojjrs-ai-music-generator`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-ai-music-generator/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-ai-music-generator/SKILL.md)
-- `oojjrs-bgmstore-listening-pages`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-bgmstore-listening-pages/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-bgmstore-listening-pages/SKILL.md)
-- `oojjrs-bgmstore-workshop-publishing`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-bgmstore-workshop-publishing/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-bgmstore-workshop-publishing/SKILL.md)
-- `oojjrs-windows-repo-forensics`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-windows-repo-forensics/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-windows-repo-forensics/SKILL.md)
+- `oojjrs-guidelines`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-guidelines/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-guidelines/SKILL.md)
+- `oojjrs-file-work`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-file-work/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-file-work/SKILL.md)
+- `oojjrs-work-operations`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-work-operations/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-work-operations/SKILL.md)
+- `oojjrs-project-finish-work`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-project-finish-work/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-project-finish-work/SKILL.md)
+- `oojjrs-dirty-worktree-scope-split`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-dirty-worktree-scope-split/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-dirty-worktree-scope-split/SKILL.md)
+- `oojjrs-visual-qa`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-visual-qa/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-visual-qa/SKILL.md)
+- `oojjrs-multi-repo-integration-workflow`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-multi-repo-integration-workflow/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-multi-repo-integration-workflow/SKILL.md)
+- `oojjrs-project-design-document-router`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-project-design-document-router/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-project-design-document-router/SKILL.md)
+- `oojjrs-design-html-builder`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-design-html-builder/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-design-html-builder/SKILL.md)
+- `oojjrs-readme-doc-generation`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-readme-doc-generation/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-readme-doc-generation/SKILL.md)
+- `oojjrs-guideline-maintenance`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-guideline-maintenance/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-guideline-maintenance/SKILL.md)
+- `oojjrs-unity-csharp-convention-maintenance`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-unity-csharp-convention-maintenance/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-csharp-convention-maintenance/SKILL.md)
+- `oojjrs-skill-maintenance`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-skill-maintenance/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-skill-maintenance/SKILL.md)
+- `oojjrs-codex-work-incident-forensics`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-codex-work-incident-forensics/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-codex-work-incident-forensics/SKILL.md)
+- `oojjrs-run-dhlottery-buyer`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-run-dhlottery-buyer/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-run-dhlottery-buyer/SKILL.md)
+- `oojjrs-steamworks`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-steamworks/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-steamworks/SKILL.md)
+- `oojjrs-unity-package-code-change-workflow`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-unity-package-code-change-workflow/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-package-code-change-workflow/SKILL.md)
+- `oojjrs-unity-package-docset-maintenance`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-unity-package-docset-maintenance/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-package-docset-maintenance/SKILL.md)
+- `oojjrs-unity-package-src-migration`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-unity-package-src-migration/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-package-src-migration/SKILL.md)
+- `oojjrs-unity-package-release`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-unity-package-release/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-package-release/SKILL.md)
+- `oojjrs-unity-asset-safety`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-unity-asset-safety/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-asset-safety/SKILL.md)
+- `oojjrs-unity-input-actions-workflow`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-unity-input-actions-workflow/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-input-actions-workflow/SKILL.md)
+- `oojjrs-unity-localization-string-table-workflow`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-unity-localization-string-table-workflow/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-localization-string-table-workflow/SKILL.md)
+- `oojjrs-unity-csharp-entity-workflow`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-unity-csharp-entity-workflow/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-csharp-entity-workflow/SKILL.md)
+- `oojjrs-unity-animation-asset-workflow`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-unity-animation-asset-workflow/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-animation-asset-workflow/SKILL.md)
+- `oojjrs-unity-prefab-edit-workflow`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-unity-prefab-edit-workflow/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-prefab-edit-workflow/SKILL.md)
+- `oojjrs-unity-prefab-guid-usage-lookup`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-unity-prefab-guid-usage-lookup/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-unity-prefab-guid-usage-lookup/SKILL.md)
+- `oojjrs-image-first-art-workflow`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-image-first-art-workflow/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-image-first-art-workflow/SKILL.md)
+- `oojjrs-crude-doodle-meme`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-crude-doodle-meme/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-crude-doodle-meme/SKILL.md)
+- `oojjrs-mines-art-asset-pipeline`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-mines-art-asset-pipeline/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-mines-art-asset-pipeline/SKILL.md)
+- `oojjrs-game-audio-asset-workflow`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-game-audio-asset-workflow/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-game-audio-asset-workflow/SKILL.md)
+- `oojjrs-elevenlabs-sound-effects`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-elevenlabs-sound-effects/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-elevenlabs-sound-effects/SKILL.md)
+- `oojjrs-ai-music-generator`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-ai-music-generator/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-ai-music-generator/SKILL.md)
+- `oojjrs-bgmstore-listening-pages`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-bgmstore-listening-pages/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-bgmstore-listening-pages/SKILL.md)
+- `oojjrs-bgmstore-workshop-publishing`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-bgmstore-workshop-publishing/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-bgmstore-workshop-publishing/SKILL.md)
+- `oojjrs-windows-repo-forensics`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-windows-repo-forensics/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-windows-repo-forensics/SKILL.md)
 
-- `oojjrs-steam-announcements`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-steam-announcements/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-steam-announcements/SKILL.md)
+- `oojjrs-steam-announcements`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-steam-announcements/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-steam-announcements/SKILL.md)
 
-- `oojjrs-steam-achievements`: [웹 보기](https://oojjrs.github.io/codex/skills/oojjrs-steam-achievements/SKILL/) · [원문](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-steam-achievements/SKILL.md)
+- `oojjrs-steam-achievements`: [Web](https://oojjrs.github.io/codex/skills/oojjrs-steam-achievements/SKILL/) · [Source](https://raw.githubusercontent.com/oojjrs/oojjrs.github.io/refs/heads/master/codex/skills/oojjrs-steam-achievements/SKILL.md)
 
 ## Disabled Skill Sources
 

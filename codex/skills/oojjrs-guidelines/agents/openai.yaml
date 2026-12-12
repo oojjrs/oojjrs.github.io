@@ -1,4 +1,4 @@
 interface:
   display_name: "oojjrs Guidelines"
-  short_description: "Load canonical shared rules once per task thread"
-  default_prompt: "Use $oojjrs-guidelines to read the canonical shared rules once, load the references required by the task, and route only the workflow skills it needs. 메모리의 초기화·기록·정리·재개는 [문서 작성 지침 4·5번](https://oojjrs.github.io/codex/document-writing-guideline.md)을 따른다."
+  short_description: "Apply the canonical rules to each request and reply"
+  default_prompt: "Use $oojjrs-guidelines to load the canonical rules, match the current request to them, run the required procedures and check the reply before sending."

@@ -13,7 +13,7 @@ Before any document or HTML edit, read and follow `https://oojjrs.github.io/code
 
 ## Workflow
 
-1. 메모리의 초기화·기록·정리·재개는 [문서 작성 지침 4·5번](https://oojjrs.github.io/codex/document-writing-guideline.md)을 따른다. Read the live project `Design.html` if it exists.
+1. For memory initialization, recording, cleanup and resumption, follow [document writing rules 4 and 5](https://oojjrs.github.io/codex/document-writing-guideline.md). Read the live project `Design.html` if it exists.
 2. Treat `Design.html` as product/game planning: final decisions, implementation criteria, UX rationale, current state, and unresolved items. These categories do not require filling new prose, headings, or unresolved-item labels.
 3. Keep operational workflow, queue, validation, GitHub Project board, approval, and commit rules out of `Design.html`. A memory record never authorizes promotion into `Design.html`.
 4. Do not add shared guideline links to the `Design.html` header; Codex reads public Markdown rules from user-level work rules.
