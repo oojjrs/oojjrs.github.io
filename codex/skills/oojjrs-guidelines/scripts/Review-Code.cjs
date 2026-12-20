@@ -10,7 +10,15 @@ const managed=path.resolve(__dirname,'../../.oojjrs-style-review',require('./Sty
 const home=process.env.STYLE_REVIEW_HOME||(fs.existsSync(managed)?managed:'H:/StyleReview')
 const ensure=(ok,msg)=>{if(!ok)throw Error(msg)}
 const text=x=>typeof x==='string'&&x.trim().length>0
-const usage='start ID SCOPE FILE... | add ID FILE... | review ID "REQUIREMENTS AND INTENT" | decide ID | show ID'
+const usage='start ID SCOPE FILE... | add ID FILE... | review ID "REQUIREMENTS AND INTENT" | decide ID | show ID | feedback < JSON | publish'
+if(['feedback','publish'].includes(action)){
+    ensure(!process.env.STYLE_REVIEW_ACTIVE,'Nested review prohibited')
+    ensure(id===undefined&&fs.existsSync(path.join(home,'publish.cjs')),usage)
+    const result=spawnSync(process.execPath,['--no-warnings',path.join(home,'review.cjs'),action],{stdio:'inherit',windowsHide:true})
+    if(result.error)throw result.error
+    process.exitCode=result.status??1
+    return
+}
 ensure(['start','add','review','decide','show'].includes(action)&&/^[a-z0-9][a-z0-9_-]{0,79}$/i.test(id||''),usage)
 const dir=path.join(root,'$Trash','style-review',id)
 const cache=home===managed?path.dirname(dir):home
