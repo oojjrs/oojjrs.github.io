@@ -60,7 +60,7 @@ description: Load the canonical shared rules when host instructions name $oojjrs
 
 ### 자동 리뷰 O
 
-1. Before editing code, capture the task-scoped baseline using `scripts/Review-Code.cjs start`. Register additional files with `add` before editing them.
+1. Before editing code, capture the task-scoped baseline using `scripts/Review-Code.ps1 start`. Register additional files with `add` before editing them.
 2. After implementation, run `review` and have an independent reviewer examine the entire task-scoped diff against the user's requirements, applicable StyleReview rules, design intent and actual execution paths.
 3. 자동 리뷰는 한 번만 실행하고 판정과 근거를 보고한다. 지적 사항은 위치, 영향, 수정 방향을 포함한다.
 4. 리뷰를 통과하면 전체 diff를 함께 제시한다.
