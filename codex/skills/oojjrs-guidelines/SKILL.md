@@ -67,6 +67,12 @@ description: Load the canonical shared rules when host instructions name $oojjrs
 5. 결과 보고 후 종료한다. 사용자의 지시 없이 수정하거나 재검토하지 않는다.
 6. 사용자가 수정을 요청하면 동일한 절차를 적용한다. 리뷰 통과는 커밋이나 푸시를 허가하지 않는다.
 
+### 사용자 코드 리뷰
+- 매 턴 사용자가 코드 리뷰에서 직접 지적한 사항을 별도 요청 없이 건별로 처리한다. 질문이나 자동 리뷰 결과만으로 사용자 판단을 확정하지 않는다.
+- 관련 코드와 기존 원칙·사례를 대조한다. 개별 지적은 해당 범위의 사례로 기록하고, 사용자가 일반화한 기준만 원칙으로 등록한다. 같은 지적은 중복 등록하지 않는다.
+- 판단이 모호하거나 기존 원칙과 충돌할 때만 해당 건을 보류하고 이유와 선택지를 제시해 하나씩 묻는다. 나머지는 즉시 반영한다.
+- 명확해진 지적은 출처와 판단 근거를 담은 JSON을 `scripts/Review-Code.ps1 feedback`에 전달해 저장한다. 비공개 DB 게시와 배포 버전 갱신을 확인하고, 게시 실패 시 재등록하지 않고 `publish`로 재시도한다.
+
 ## Before sending a reply
 
 1. Apply rule 23 to the current request, including ordinary conversation. Identify the actual questions, the requested form and any applicable domain requirements. Track the reply number by topic. Check permission before each continuation and stop at the final reply allowed by rule 23. Reset the number only when the topic changes.
