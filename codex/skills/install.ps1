@@ -220,8 +220,10 @@ function Get-RemoteSkillManifest {
             Size = [long]$entry.size
         }
     }
-    if (-not $seenPaths.ContainsKey("oojjrs-guidelines/scripts/Sync-OojjrsSkills.ps1")) {
-        throw "The official installer is missing from the skill tree."
+    foreach ($required in @('Sync-OojjrsSkills.ps1','StyleReview.json','Resolve-StyleReviewNode.ps1')) {
+        if (-not $seenPaths.ContainsKey("oojjrs-guidelines/scripts/$required")) {
+            throw "Missing official skill file: $required"
+        }
     }
     $files = @($files | Sort-Object RemotePath)
 
@@ -331,8 +333,7 @@ New-Item -ItemType Directory -Force -Path $Destination | Out-Null
 $destinationRoot = $Destination + [System.IO.Path]::DirectorySeparatorChar
 
 function Install-StyleReview {
-    $scripts = Join-Path $Destination 'oojjrs-guidelines/scripts'
-    $revision = (Get-Content -LiteralPath (Join-Path $scripts 'StyleReview.json') -Raw | ConvertFrom-Json).revision
+    param([string]$revision, [byte[]]$resolverBytes)
     if ($revision -cnotmatch '^[a-f0-9]{40}$') { throw 'Invalid StyleReview revision.' }
 
     $store = Join-Path $Destination '.oojjrs-style-review'
@@ -340,17 +341,17 @@ function Install-StyleReview {
     $trash = Join-Path $store '$Trash'
     Assert-NoReparsePointInPath $release
     Assert-NoReparsePointInPath $trash
+    $missing = @()
     if (Test-Path -LiteralPath $release) {
         Assert-NoReparsePointsInTree $release
-        foreach ($file in @('review.cjs','decisions.sqlite','catalog.sqlite','evidence.sqlite','$Trash/build/bin/Scan/release/Scan.dll')) {
-            if (-not [IO.File]::Exists((Join-Path $release "StyleReview/$file"))) { throw "Incomplete StyleReview installation: $release" }
+        $required = @('review.cjs','guidance.cjs','file.cjs','knowledge.cjs','decisions.sqlite','catalog.sqlite','evidence.sqlite','$Trash/build/bin/Scan/release/Scan.dll')
+        $missing = @($required | Where-Object { -not [IO.File]::Exists((Join-Path $release "StyleReview/$_")) })
+        if (-not $missing.Count) {
+            Write-Verbose "StyleReview $revision already installed."
+            return
         }
-        Write-Host "StyleReview $revision already installed."
-        return
     }
 
-    $node = & (Join-Path $scripts 'Resolve-StyleReviewNode.ps1')
-    Write-Verbose "StyleReview Node.js: $node"
     [void][IO.Directory]::CreateDirectory($trash)
     $work = Get-ContainedPath -RootPrefix ($trash + [IO.Path]::DirectorySeparatorChar) -Candidate (Join-Path $trash ([guid]::NewGuid().ToString('N'))) -Operation 'prepare StyleReview'
     $source = Join-Path $work 'source'
@@ -359,6 +360,15 @@ function Install-StyleReview {
     $prompt = $env:GIT_TERMINAL_PROMPT
     $interactive = $env:GCM_INTERACTIVE
     try {
+        $resolver = Join-Path $Destination 'oojjrs-guidelines/scripts/Resolve-StyleReviewNode.ps1'
+        if ($resolverBytes) {
+            [void][IO.Directory]::CreateDirectory($work)
+            $resolver = Join-Path $work 'Resolve-StyleReviewNode.ps1'
+            [IO.File]::WriteAllBytes($resolver, $resolverBytes)
+        }
+        $node = & $resolver
+        Write-Verbose "StyleReview Node.js: $node"
+
         $env:GIT_TERMINAL_PROMPT = '0'
         $env:GCM_INTERACTIVE = 'never'
         git init -q $source
@@ -381,7 +391,16 @@ function Install-StyleReview {
         if ($LASTEXITCODE -ne 0) { throw 'StyleReview requires the .NET 10 SDK.' }
         & $node --no-warnings (Join-Path $runtime 'review.cjs') guide all | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'StyleReview guideline verification failed.' }
-        [IO.Directory]::Move($bundle, $release)
+        if ($missing.Count) {
+            foreach ($file in (Get-ChildItem -LiteralPath $bundle -File -Recurse -Force)) {
+                $target = Join-Path $release $file.FullName.Substring($bundle.Length + 1)
+                if ([IO.File]::Exists($target)) { continue }
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+                [IO.File]::Copy($file.FullName, $target)
+            }
+        } else {
+            [IO.Directory]::Move($bundle, $release)
+        }
         Write-Host "StyleReview $revision installed."
     } finally {
         $env:GIT_TERMINAL_PROMPT = $prompt
@@ -456,6 +475,20 @@ function Invoke-SkillRefresh {
         $downloadClient.Dispose()
     }
 
+    $pinPath = Join-Path $Destination 'oojjrs-guidelines/scripts/StyleReview.json'
+    if (-not $automatic -or 'oojjrs-guidelines' -cin $requested) {
+        $resolverPath = Join-Path $Destination 'oojjrs-guidelines/scripts/Resolve-StyleReviewNode.ps1'
+        $resolver = $pendingUpdates | Where-Object { $_.LocalPath -eq $resolverPath }
+        $pin = $pendingUpdates | Where-Object { $_.LocalPath -eq $pinPath }
+        if ($pin) {
+            $json = [Text.Encoding]::UTF8.GetString($pin.Bytes)
+            $pendingUpdates = @($pendingUpdates | Where-Object { $_.LocalPath -ne $pinPath }) + $pin
+        } else {
+            $json = [IO.File]::ReadAllText($pinPath)
+        }
+        Install-StyleReview -Revision ($json | ConvertFrom-Json).revision -ResolverBytes $resolver.Bytes
+    }
+
     foreach ($update in $pendingUpdates) {
         $existingItem = Get-Item -LiteralPath $update.LocalPath -Force -ErrorAction SilentlyContinue
         if ($existingItem -and $existingItem.PSIsContainer) {
@@ -465,7 +498,7 @@ function Invoke-SkillRefresh {
 
         $localDir = Split-Path -Parent $update.LocalPath
         New-Item -ItemType Directory -Force -Path $localDir | Out-Null
-        if ($automatic) {
+        if ($automatic -or $update.LocalPath -eq $pinPath) {
             $temporaryPath = Join-Path $localDir ([System.IO.Path]::GetRandomFileName())
             try {
                 [System.IO.File]::WriteAllBytes($temporaryPath, $update.Bytes)
@@ -546,7 +579,6 @@ function Invoke-SkillRefresh {
         }
     }
 
-    Install-StyleReview
     Write-Host "Skill sync at $($manifest.Commit): $($manifest.Skills.Count) skills and $($manifest.Files.Count) files checked; $($pendingUpdates.Count) downloaded, $unchangedCount unchanged; $staleFileCount stale files and $staleSkillCount stale skill folders removed."
 }
 
