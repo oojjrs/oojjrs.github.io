@@ -40,6 +40,15 @@ description: Load the canonical shared rules when host instructions name $oojjrs
 5. Load the canonical validation rules at the point specified in rule 4. Apply their scope, execution authority, oracle, budget, retry and reporting limits to every downstream check. After ordinary edits, run the prescribed scoped finish and leave the changes for review. For authorized Git or publication actions, route to `$oojjrs-project-finish-work` before staging or committing.
 6. If an applicable requirement is unmet, complete it before the dependent action. If blocked, preserve the affected work and report the specific blocker. Loading a reference or announcing a step never counts as performing it.
 
+## Mandatory Code Review
+
+1. Before editing code, capture the task-scoped baseline using `scripts/Review-Code.cjs start`. Register additional files with `add` before editing them.
+2. After implementation, run `review` and have an independent reviewer examine the entire task-scoped diff against the user's requirements, applicable StyleReview rules, design intent and actual execution paths.
+3. Submit the reviewer's verdict through `decide`. Resolve every finding within scope and repeat the review until it passes. Ask the user about unresolved design decisions. Never bypass an unavailable, blocked or failed review.
+4. Any subsequent code change invalidates the previous approval and requires another review.
+5. Only after passing review and completing required validation, run `show` and present the complete approved diff in chat. Wait for the user's review before proceeding.
+6. Apply the same process to corrections requested by the user. Review approval never grants permission to stage, commit or push.
+
 ## Before sending a reply
 
 1. Apply rule 23 to the current request, including ordinary conversation. Identify the actual questions, the requested form and any applicable domain requirements. Track the reply number by topic. Check permission before each continuation and stop at the final reply allowed by rule 23. Reset the number only when the topic changes.
