@@ -330,6 +330,44 @@ Assert-NoReparsePointInPath -Path $Destination
 New-Item -ItemType Directory -Force -Path $Destination | Out-Null
 $destinationRoot = $Destination + [System.IO.Path]::DirectorySeparatorChar
 
+function Resolve-StyleReviewNode {
+    $packages = @()
+    try {
+        $packages = Get-AppxPackage -Name 'OpenAI.Codex*' -ErrorAction Stop |
+            Where-Object { $_.InstallLocation } | Sort-Object { [version]$_.Version } -Descending
+    } catch {
+        Write-Verbose "Codex package lookup unavailable: $_"
+    }
+
+    $runtimeNode = 'dependencies\node\bin\node.exe'
+    $candidates = @(
+        foreach ($package in $packages) {
+            if ($package.Name -like 'OpenAI.CodexPrimaryRuntime*') {
+                Join-Path $package.InstallLocation $runtimeNode
+            }
+        }
+        Join-Path ([Environment]::GetFolderPath('UserProfile')) ".cache\codex-runtimes\codex-primary-runtime\$runtimeNode"
+        $env:CODEX_MCP_NODE_PATH
+        foreach ($package in $packages) {
+            if ($package.Name -eq 'OpenAI.Codex') {
+                Join-Path $package.InstallLocation 'app\resources\cua_node\bin\node.exe'
+            }
+        }
+        Get-Command node -CommandType Application -All -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+    )
+
+    foreach ($candidate in $candidates) {
+        if (-not $candidate -or -not [IO.File]::Exists($candidate)) { continue }
+        try {
+            & $candidate --no-warnings -e "new (require('node:sqlite').DatabaseSync)(':memory:').close()" 2>$null
+            if ($LASTEXITCODE -eq 0) { return $candidate }
+        } catch {
+            Write-Verbose "Cannot use '$candidate': $_"
+        }
+    }
+    throw 'StyleReview requires Node.js with node:sqlite. No compatible Codex runtime or Node.js on PATH was found.'
+}
+
 function Install-StyleReview {
     $scripts = Join-Path $Destination 'oojjrs-guidelines/scripts'
     $revision = (Get-Content -LiteralPath (Join-Path $scripts 'StyleReview.json') -Raw | ConvertFrom-Json).revision
@@ -349,6 +387,8 @@ function Install-StyleReview {
         return
     }
 
+    $node = Resolve-StyleReviewNode
+    Write-Verbose "StyleReview Node.js: $node"
     [void][IO.Directory]::CreateDirectory($trash)
     $work = Get-ContainedPath -RootPrefix ($trash + [IO.Path]::DirectorySeparatorChar) -Candidate (Join-Path $trash ([guid]::NewGuid().ToString('N'))) -Operation 'prepare StyleReview'
     $source = Join-Path $work 'source'
@@ -371,13 +411,13 @@ function Install-StyleReview {
 
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $source 'guidelines.zip'), (Join-Path $bundle 'oojjrs.github.io'))
-        node --no-warnings (Join-Path $source 'archive.cjs') restore (Join-Path $source 'db-parts') $runtime | Out-Null
+        & $node --no-warnings (Join-Path $source 'archive.cjs') restore (Join-Path $source 'db-parts') $runtime | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'StyleReview database restore failed.' }
         Get-ChildItem -LiteralPath $source -Filter '*.cjs' -File | Copy-Item -Destination $runtime
         Copy-Item -LiteralPath (Join-Path $source 'syntax') -Destination $runtime -Recurse
-        node (Join-Path $runtime 'scan.cjs') compile
+        & $node (Join-Path $runtime 'scan.cjs') compile
         if ($LASTEXITCODE -ne 0) { throw 'StyleReview requires the .NET 10 SDK.' }
-        node --no-warnings (Join-Path $runtime 'review.cjs') guide all | Out-Null
+        & $node --no-warnings (Join-Path $runtime 'review.cjs') guide all | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'StyleReview guideline verification failed.' }
         [IO.Directory]::Move($bundle, $release)
         Write-Host "StyleReview $revision installed."
