@@ -44,10 +44,10 @@ description: Load the canonical shared rules when host instructions name $oojjrs
 
 1. Before editing code, capture the task-scoped baseline using `scripts/Review-Code.cjs start`. Register additional files with `add` before editing them.
 2. After implementation, run `review` and have an independent reviewer examine the entire task-scoped diff against the user's requirements, applicable StyleReview rules, design intent and actual execution paths.
-3. Submit the reviewer's verdict through `decide`. Resolve every finding within scope and repeat the review until it passes. Ask the user about unresolved design decisions. Never bypass an unavailable, blocked or failed review.
-4. Any subsequent code change invalidates the previous approval and requires another review.
-5. Only after passing review and completing required validation, run `show` and present the complete approved diff in chat. Wait for the user's review before proceeding.
-6. Apply the same process to corrections requested by the user. Review approval never grants permission to stage, commit or push.
+3. 자동 리뷰는 한 번만 실행하고 판정과 근거를 보고한다. 지적 사항은 위치, 영향, 수정 방향을 포함한다.
+4. 리뷰를 통과하면 전체 diff를 함께 제시한다.
+5. 결과 보고 후 종료한다. 사용자의 지시 없이 수정하거나 재검토하지 않는다.
+6. 사용자가 수정을 요청하면 동일한 절차를 적용한다. 리뷰 통과는 커밋이나 푸시를 허가하지 않는다.
 
 ## Before sending a reply
 
