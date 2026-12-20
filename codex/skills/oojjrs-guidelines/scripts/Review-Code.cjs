@@ -13,6 +13,7 @@ const text=x=>typeof x==='string'&&x.trim().length>0
 const usage='start ID SCOPE FILE... | add ID FILE... | review ID "REQUIREMENTS AND INTENT" | decide ID | show ID'
 ensure(['start','add','review','decide','show'].includes(action)&&/^[a-z0-9][a-z0-9_-]{0,79}$/i.test(id||''),usage)
 const dir=path.join(root,'$Trash','style-review',id)
+const cache=home===managed?path.dirname(dir):home
 const state=path.join(dir,'state.json')
 const read=p=>JSON.parse(fs.readFileSync(p,'utf8').replace(/^\uFEFF/,''))
 const save=(p,v)=>fs.writeFileSync(p,JSON.stringify(v,null,2).replaceAll('\n','\r\n')+'\r\n')
@@ -73,7 +74,7 @@ function packet(job,previous){
     const guide=query('guide',[...scopes].join(','),'-',path.basename(root))
     ensure(guide.status==='review_required'&&!guide.errors.length,'Review unavailable')
     const data={protocol:1,task:id,requirements:job.requirements,root,files,diff,guide,analysis}
-    data.trace=traceCalls.prepare(home,root,tmp,data,previous)
+    data.trace=traceCalls.prepare(cache,root,tmp,data,previous)
     data.required=blockers(job,data)
     return {...data,hash:digest(JSON.stringify(data))}
 }
@@ -172,7 +173,7 @@ function decide(job,r){
         const allowed=key.startsWith('trace#')?['verified']:prior?['fixed','pre_existing','false_positive']:['pre_existing','false_positive']
         ensure(allowed.includes(resolution?.result)&&text(resolution.reason),'Missing review resolution '+key)
     }
-    if(status==='passed')traceCalls.remember(home,data.trace,r)
+    if(status==='passed')traceCalls.remember(cache,data.trace,r)
     save(path.join(dir,job.round+'.verdict.json'),r)
     save(state,{...job,status,last:r})
     return {status,verdict:r}
