@@ -14,9 +14,11 @@ public sealed class Program
 {
     private sealed record Edge(string Caller, int Line, int Offset, int End, string Target, string Call);
 
-    private sealed record Input(string[] Files, Dictionary<string, int[][]> Targets, string[]? UnityReferences, bool HasImplicitUsings);
+    private sealed record Input(string[] Files, Dictionary<string, int[][]> Targets, Unit[]? Units, bool HasImplicitUsings);
 
-    private sealed record Method(string Name, string File, int Line, string Body);
+    private sealed record Method(string Name, string File, int Line, string Body, string Assembly);
+
+    private sealed record Unit(string Name, string[] Files, string[] References, string[] Dependencies, string[] Defines);
 
     private readonly HashSet<Edge> _edges = new();
     private readonly HashSet<string> _entries = new();
@@ -25,6 +27,82 @@ public sealed class Program
     private readonly HashSet<string> _names = new();
     private readonly HashSet<string> _qualifiedNames = new();
     private readonly HashSet<string> _targets = new();
+
+    private static bool CanConstruct(ISymbol symbol, ITypeSymbol? type, Compilation compilation)
+    {
+        if (symbol is not IMethodSymbol { MethodKind: MethodKind.Constructor, Parameters.Length: 0, DeclaredAccessibility: Accessibility.Public })
+            return false;
+        var candidate = symbol.ContainingType;
+        if (candidate.IsAbstract)
+            return false;
+        if (type is not ITypeParameterSymbol parameter)
+            return true;
+        if ((parameter.HasValueTypeConstraint && candidate.IsReferenceType) || (parameter.HasReferenceTypeConstraint && candidate.IsValueType))
+            return false;
+        if (parameter.HasUnmanagedTypeConstraint && (candidate.IsGenericType == false) && (candidate.IsUnmanagedType == false))
+            return false;
+        foreach (var constraint in parameter.ConstraintTypes.OfType<INamedTypeSymbol>())
+        {
+            if ((candidate.IsGenericType == false) && (IsOpenType(constraint) == false))
+            {
+                if (compilation.HasImplicitConversion(candidate, constraint) == false)
+                    return false;
+                continue;
+            }
+            if (constraint.TypeKind == TypeKind.Interface)
+            {
+                if (candidate.AllInterfaces.Any(i => SymbolEqualityComparer.Default.Equals(i.OriginalDefinition, constraint.OriginalDefinition)) == false)
+                    return false;
+            }
+            else if (constraint.TypeKind == TypeKind.Class)
+            {
+                var current = candidate;
+                while ((current != null) && (SymbolEqualityComparer.Default.Equals(current.OriginalDefinition, constraint.OriginalDefinition) == false))
+                    current = current.BaseType;
+                if (current == null)
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    private static IEnumerable<IMethodSymbol> GetCallees(IOperation operation)
+    {
+        var method = operation switch
+        {
+            IInvocationOperation call => call.TargetMethod,
+            IObjectCreationOperation creation => creation.Constructor,
+            IBinaryOperation binary => binary.OperatorMethod,
+            IUnaryOperation unary => unary.OperatorMethod,
+            IIncrementOrDecrementOperation increment => increment.OperatorMethod,
+            ICompoundAssignmentOperation compound => compound.OperatorMethod,
+            IConversionOperation conversion => conversion.OperatorMethod,
+            IEventAssignmentOperation { EventReference: IEventReferenceOperation reference } change => change.Adds ? reference.Event.AddMethod : reference.Event.RemoveMethod,
+            _ => null
+        };
+        if (operation is ICompoundAssignmentOperation assignmentOperation)
+        {
+            if (assignmentOperation.InConversion.MethodSymbol is IMethodSymbol input)
+                yield return input;
+            if (assignmentOperation.OutConversion.MethodSymbol is IMethodSymbol output)
+                yield return output;
+        }
+        if (method != null)
+        {
+            yield return method;
+        }
+        else if (operation is IPropertyReferenceOperation access)
+        {
+            while (operation.Parent is ITupleOperation or IParenthesizedOperation)
+                operation = operation.Parent;
+            var assignment = operation.Parent as IAssignmentOperation;
+            var assigned = assignment?.Target == operation;
+            if (((assigned == false) || (assignment is ICompoundAssignmentOperation or ICoalesceAssignmentOperation) || access.Property.ReturnsByRef) && (access.Property.GetMethod != null))
+                yield return access.Property.GetMethod;
+            if ((assigned || (operation.Parent is IIncrementOrDecrementOperation)) && (access.Property.SetMethod != null))
+                yield return access.Property.SetMethod;
+        }
+    }
 
     private static string GetKey(SyntaxNode node)
     {
@@ -42,6 +120,18 @@ public sealed class Program
             return symbol?.OriginalDefinition;
         method = (method.ReducedFrom ?? method).OriginalDefinition;
         return method.PartialDefinitionPart ?? method;
+    }
+
+    private static bool HasInstanceInitializer(INamedTypeSymbol type)
+    {
+        foreach (var member in type.GetMembers())
+        {
+            if (member.IsStatic || (member is not (IFieldSymbol or IPropertySymbol or IEventSymbol)))
+                continue;
+            if (member.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is VariableDeclaratorSyntax { Initializer: not null } or PropertyDeclarationSyntax { Initializer: not null }))
+                return true;
+        }
+        return false;
     }
 
     private static bool IsCallable(SyntaxNode node)
@@ -75,6 +165,27 @@ public sealed class Program
         {
             if (SymbolEqualityComparer.Default.Equals(type, behaviour))
                 return true;
+        }
+        return false;
+    }
+
+    private static bool IsOpenType(ITypeSymbol type)
+    {
+        var types = new Stack<ITypeSymbol>();
+        types.Push(type);
+        while (types.TryPop(out var current))
+        {
+            if (current.TypeKind is TypeKind.TypeParameter or TypeKind.Error)
+                return true;
+            if (current is IArrayTypeSymbol array)
+                types.Push(array.ElementType);
+            if (current is INamedTypeSymbol named)
+            {
+                if (named.ContainingType != null)
+                    types.Push(named.ContainingType);
+                foreach (var argument in named.TypeArguments)
+                    types.Push(argument);
+            }
         }
         return false;
     }
@@ -134,16 +245,33 @@ public sealed class Program
     {
         Console.OutputEncoding = new UTF8Encoding(false);
         var input = JsonSerializer.Deserialize<Input>(Console.OpenStandardInput())!;
-        var encoding = new UTF8Encoding(false, true);
-        var trees = input.Files.Select(file => CSharpSyntaxTree.ParseText(File.ReadAllText(file, encoding), CSharpParseOptions.Default, file)).ToArray();
-        var editorTrees = trees.ToArray();
-        for (var i = 0; i < trees.Length; ++i)
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var trees = new Dictionary<string, SyntaxTree>();
+        var editorTrees = new Dictionary<string, SyntaxTree>();
+        foreach (var unit in input.Units ?? [new Unit("Trace", input.Files, [], [], [])])
         {
-            if (input.UnityReferences != null)
-                editorTrees[i] = CSharpSyntaxTree.ParseText(trees[i].GetText(), CSharpParseOptions.Default.WithPreprocessorSymbols("UNITY_EDITOR"), trees[i].FilePath);
+            var editor = CSharpParseOptions.Default.WithPreprocessorSymbols(unit.Defines);
+            var normal = editor.WithPreprocessorSymbols(unit.Defines.Where(d => (d != "UNITY_EDITOR") && (d.StartsWith("UNITY_EDITOR_", StringComparison.Ordinal) == false)));
+            foreach (var file in unit.Files)
+            {
+                trees.Add(file, CSharpSyntaxTree.ParseText(ReadSource(file), normal, file));
+                editorTrees.Add(file, input.Units == null ? trees[file] : CSharpSyntaxTree.ParseText(trees[file].GetText(), editor, file));
+            }
         }
 
-        Console.WriteLine(JsonSerializer.Serialize(new { normal = new Program().Trace(input, trees, editorTrees), unity = input.UnityReferences == null ? null : new Program().Trace(input, editorTrees, trees) }));
+        Console.WriteLine(JsonSerializer.Serialize(new { normal = new Program().Trace(input, trees, editorTrees), unity = input.Units == null ? null : new Program().Trace(input, editorTrees, trees) }));
+    }
+
+    private static string ReadSource(string file)
+    {
+        try
+        {
+            return File.ReadAllText(file, new UTF8Encoding(false, true));
+        }
+        catch (DecoderFallbackException)
+        {
+            return File.ReadAllText(file, Encoding.GetEncoding(949, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback));
+        }
     }
 
     private void CheckInactive(SyntaxTree tree, SyntaxTree otherTrees, Input input)
@@ -169,17 +297,38 @@ public sealed class Program
         }
     }
 
-    private object Trace(Input input, SyntaxTree[] trees, SyntaxTree[] otherTrees)
+    private object Trace(Input input, Dictionary<string, SyntaxTree> sources, Dictionary<string, SyntaxTree> otherTrees)
     {
-        var assembly = CSharpCompilation.Create("Trace", trees, (input.UnityReferences ?? ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)).Select(file => MetadataReference.CreateFromFile(file)), new CSharpCompilationOptions(input.UnityReferences == null ? OutputKind.ConsoleApplication : OutputKind.DynamicallyLinkedLibrary));
-        if (input.HasImplicitUsings)
-            assembly = assembly.AddSyntaxTrees(CSharpSyntaxTree.ParseText("global using System; global using System.Collections.Generic; global using System.IO; global using System.Linq; global using System.Net.Http; global using System.Threading; global using System.Threading.Tasks;"));
+        var trees = sources.Values;
+        var assemblies = new Dictionary<string, CSharpCompilation>();
+        var owners = new Dictionary<SyntaxTree, CSharpCompilation>();
+        var references = new Dictionary<string, MetadataReference>();
+        foreach (var unit in input.Units ?? [new Unit("Trace", input.Files, ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator), [], [])])
+        {
+            var imports = new List<MetadataReference>();
+            foreach (var file in unit.References)
+            {
+                if (references.TryGetValue(file, out var metadata) == false)
+                    references[file] = metadata = MetadataReference.CreateFromFile(file);
+                imports.Add(metadata);
+            }
+            foreach (var dependency in unit.Dependencies)
+                imports.Add(assemblies[dependency].ToMetadataReference());
+
+            var assembly = CSharpCompilation.Create(unit.Name, unit.Files.Select(file => sources[file]), imports, new CSharpCompilationOptions(input.Units == null ? OutputKind.ConsoleApplication : OutputKind.DynamicallyLinkedLibrary));
+            if (input.HasImplicitUsings)
+                assembly = assembly.AddSyntaxTrees(CSharpSyntaxTree.ParseText("global using System; global using System.Collections.Generic; global using System.IO; global using System.Linq; global using System.Net.Http; global using System.Threading; global using System.Threading.Tasks;"));
+            assemblies.Add(unit.Name, assembly);
+            foreach (var file in unit.Files)
+                owners.Add(sources[file], assembly);
+        }
+        var outgoingMethods = new Queue<SyntaxNode>();
         var pendingMethods = new Queue<SyntaxNode>();
         var models = new Dictionary<SyntaxTree, SemanticModel>();
         SemanticModel GetModel(SyntaxTree tree)
         {
             if (models.TryGetValue(tree, out var model) == false)
-                models[tree] = model = assembly.GetSemanticModel(tree);
+                models[tree] = model = owners[tree].GetSemanticModel(tree);
             return model;
         }
 
@@ -196,6 +345,8 @@ public sealed class Program
                     {
                         _targets.Add(GetKey(node));
                         pendingMethods.Enqueue(node);
+                        if (input.Units != null)
+                            outgoingMethods.Enqueue(node);
                     }
                     else if (node is BaseMethodDeclarationSyntax or IndexerDeclarationSyntax or GlobalStatementSyntax or PrimaryConstructorBaseTypeSyntax or ParameterListSyntax { Parent: ClassDeclarationSyntax or StructDeclarationSyntax })
                     {
@@ -226,6 +377,8 @@ public sealed class Program
             var property = (symbol as IMethodSymbol)?.AssociatedSymbol as IPropertySymbol;
             if (constructor)
             {
+                if ((input.Units != null) && HasInstanceInitializer(symbol.ContainingType))
+                    _gaps.Add("Unresolved instance initializer: " + key);
                 foreach (var tree in trees)
                 {
                     foreach (var baseType in tree.GetRoot().DescendantNodes().OfType<BaseTypeSyntax>())
@@ -244,16 +397,16 @@ public sealed class Program
                 _qualifiedNames.Add(symbol.ContainingType.Name + "." + name);
             else if (symbol.DeclaredAccessibility != Accessibility.Private)
                 _names.Add(name);
-            if (IsEntry(symbol, assembly))
+            if (IsEntry(symbol, owners[target.SyntaxTree]))
                 _entries.Add(key);
-            _methods[key] = new(symbol.ToDisplayString(), target.SyntaxTree.FilePath, GetLine(target), target.ToString());
+            _methods[key] = new(symbol.ToDisplayString(), target.SyntaxTree.FilePath, GetLine(target), target.ToString(), symbol.ContainingAssembly.Name);
             if (target.ContainsDiagnostics || symbol.IsAbstract || symbol.IsVirtual || symbol.IsOverride || (symbol.ContainingType.TypeKind == TypeKind.Interface) || symbol.ContainingType.AllInterfaces.Any(i => i.GetMembers(name).Any(m => SymbolEqualityComparer.Default.Equals(symbol.ContainingType.FindImplementationForInterfaceMember(m), property ?? symbol))))
                 _gaps.Add("Unresolved dispatch or syntax: " + key);
 
             foreach (var use in constructor ? creations : names.GetValueOrDefault(name, []))
             {
                 var model = GetModel(use.SyntaxTree);
-                if ((symbol.DeclaredAccessibility == Accessibility.Private) && (model.IsAccessible(use.SpanStart, symbol) == false))
+                if ((symbol.DeclaredAccessibility == Accessibility.Private) && ((owners[use.SyntaxTree] != owners[target.SyntaxTree]) || (model.IsAccessible(use.SpanStart, symbol) == false)))
                     continue;
                 if (use.Ancestors().OfType<InvocationExpressionSyntax>().Any(i => (i.Expression.ToString() == "nameof") && (model.GetOperation(i) is INameOfOperation)))
                     continue;
@@ -268,6 +421,20 @@ public sealed class Program
                 var invocation = expression.Parent as InvocationExpressionSyntax;
                 var call = invocation?.Expression == expression ? invocation : null;
                 SyntaxNode reference = (property != null) || (symbol is IPropertySymbol) ? use : (SyntaxNode?)call ?? use;
+                if (input.Units != null)
+                {
+                    if (model.GetOperation(expression) switch
+                    {
+                        ITypeParameterObjectCreationOperation generic => CanConstruct(symbol, generic.Type, model.Compilation),
+                        IDynamicObjectCreationOperation creation => (symbol is IMethodSymbol { MethodKind: MethodKind.Constructor } initializer) && SymbolEqualityComparer.Default.Equals(creation.Type?.OriginalDefinition, symbol.ContainingType) && (creation.Arguments.Length >= initializer.Parameters.Count(p => (p.IsOptional == false) && (p.IsParams == false))) && ((creation.Arguments.Length <= initializer.Parameters.Length) || initializer.Parameters.Any(p => p.IsParams)),
+                        IDynamicMemberReferenceOperation or IDynamicIndexerAccessOperation or IDynamicInvocationOperation => true,
+                        _ => false
+                    })
+                    {
+                        _gaps.Add("Unresolved dynamic caller: " + GetKey(expression));
+                        continue;
+                    }
+                }
                 var info = model.GetSymbolInfo(reference);
                 if (SymbolEqualityComparer.Default.Equals(GetOriginal(info.Symbol), GetOriginal(property ?? symbol)) == false)
                 {
@@ -319,11 +486,89 @@ public sealed class Program
             }
         }
 
-        for (var i = 0; i < trees.Length; ++i)
+        var calls = new HashSet<Edge>();
+        var boundaries = new HashSet<Edge>();
+        var expandedKeys = new HashSet<string>();
+        while (outgoingMethods.TryDequeue(out var caller))
         {
-            if (trees[i].GetRoot().ContainsDirectives)
-                CheckInactive(trees[i], otherTrees[i], input);
+            var key = GetKey(caller);
+            if (expandedKeys.Add(key) == false)
+                continue;
+            if (expandedKeys.Count > 100)
+                throw new InvalidOperationException("Callee graph exceeds the review budget. Narrow the change.");
+
+            var model = GetModel(caller.SyntaxTree);
+            var root = model.GetOperation(caller is PropertyDeclarationSyntax { ExpressionBody: not null } property ? property.ExpressionBody.Expression : caller);
+            if (caller is PropertyDeclarationSyntax)
+            {
+                while (root?.Parent != null)
+                    root = root.Parent;
+            }
+            if (root == null)
+            {
+                if (caller is not AccessorDeclarationSyntax { Body: null, ExpressionBody: null })
+                    _gaps.Add("No operation for " + key);
+                continue;
+            }
+
+            var pendingOperations = new Stack<IOperation>();
+            pendingOperations.Push(root);
+            while (pendingOperations.TryPop(out var operation))
+            {
+                if ((operation != root) && (operation is ILocalFunctionOperation or INameOfOperation))
+                    continue;
+                var site = operation.Syntax;
+                if ((operation.Type?.TypeKind == TypeKind.Dynamic) || (operation is IInvalidOperation or ITypeParameterObjectCreationOperation or IDynamicInvocationOperation or IDynamicObjectCreationOperation or IDynamicMemberReferenceOperation or IDynamicIndexerAccessOperation or IAnonymousFunctionOperation or IFunctionPointerInvocationOperation))
+                {
+                    _gaps.Add("Unresolved outgoing call: " + GetKey(site));
+                    continue;
+                }
+                foreach (var child in operation.ChildOperations)
+                    pendingOperations.Push(child);
+                foreach (var invoked in GetCallees(operation))
+                {
+                    if ((calls.Count + boundaries.Count) >= 160)
+                        throw new InvalidOperationException("Callee edge limit reached.");
+                    var method = (IMethodSymbol)GetOriginal(invoked)!;
+                    if (IsUnreachable(model, site, caller))
+                        continue;
+                    if ((method.MethodKind == MethodKind.DelegateInvoke) || method.IsAbstract || (method.ContainingType.TypeKind == TypeKind.Interface) || ((method.IsVirtual || method.IsOverride) && (operation is not IInvocationOperation { IsVirtual: false }) && (site is not MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax })))
+                    {
+                        _gaps.Add("Indirect invocation: " + GetKey(site));
+                        continue;
+                    }
+                    if (assemblies.ContainsKey(method.ContainingAssembly.Name) == false)
+                    {
+                        boundaries.Add(new(key, GetLine(site), site.SpanStart, site.Span.End, method.ContainingAssembly.Name + "/" + method.ToDisplayString(), site.ToString()));
+                        continue;
+                    }
+                    method = method.PartialImplementationPart ?? method;
+                    if ((method.MethodKind == MethodKind.Constructor) && (method.IsImplicitlyDeclared || HasInstanceInitializer(method.ContainingType)))
+                    {
+                        _gaps.Add("Unresolved project initialization: " + GetKey(site));
+                        continue;
+                    }
+                    var target = method.DeclaringSyntaxReferences.SingleOrDefault()?.GetSyntax();
+                    if (target is ArrowExpressionClauseSyntax { Parent: PropertyDeclarationSyntax declaration })
+                        target = declaration;
+                    if ((target == null) || (IsCallable(target) == false) || method.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute"))
+                    {
+                        _gaps.Add("Unresolved project dispatch: " + GetKey(site));
+                        continue;
+                    }
+                    var destination = GetKey(target);
+                    _methods.TryAdd(destination, new(method.ToDisplayString(), target.SyntaxTree.FilePath, GetLine(target), target.ToString(), method.ContainingAssembly.Name));
+                    calls.Add(new(key, GetLine(site), site.SpanStart, site.Span.End, destination, site.ToString()));
+                    outgoingMethods.Enqueue(target);
+                }
+            }
         }
-        return new { targets = _targets, methods = _methods, edges = _edges, entries = _entries, gaps = _gaps };
+
+        foreach (var tree in trees)
+        {
+            if (tree.GetRoot().ContainsDirectives)
+                CheckInactive(tree, otherTrees[tree.FilePath], input);
+        }
+        return new { calls, boundaries, targets = _targets, methods = _methods, edges = _edges, entries = _entries, gaps = _gaps };
     }
 }

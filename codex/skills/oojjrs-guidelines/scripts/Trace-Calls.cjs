@@ -9,7 +9,8 @@ const options={windowsHide:true,encoding:'utf8',maxBuffer:64*1024*1024,timeout:1
 const tool=path.join(__dirname,'CallTrace')
 const source=path.join(tool,'Program.cs')
 const project=path.join(tool,'CallTrace.csproj')
-const version=digest([__filename,source,project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
+const {resolveUnity}=require('./Unity-Trace.cjs')
+const version=digest([__filename,require.resolve('./Review-Code.cjs'),require.resolve('./Unity-Trace.cjs'),source,project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
 
 function inventory(root,changed){
     const temporary=path.resolve(root,'$Trash')
@@ -18,15 +19,18 @@ function inventory(root,changed){
     else if(repo.error||!repo.stderr.includes('not a git repository'))throw Error('Cannot inspect project root')
     const units=new Map()
     const files=new Map()
-    function read(file){
+    function read(file,raw){
         const full=path.join(root,file)
         if(fs.realpathSync(full)!==full)throw Error('Linked input '+file)
         const bytes=fs.readFileSync(full)
         files.set(file,digest(bytes))
+        if(raw)return bytes
         return bytes.toString('utf8').replace(/^\uFEFF/,'')
     }
     function unityAssets(file){
         const match=file.match(/^(?:.*?\/)?Assets\//)
+        const pkg=file.match(/^(.*?)(?:Library\/PackageCache|Packages)\/com\.oojjrs\./)
+        if(pkg)return pkg[1]+'Assets'
         if(!match)throw Error('No Unity project for '+file)
         return match[0].slice(0,-1)
     }
@@ -72,7 +76,7 @@ function inventory(root,changed){
     let unity=null
     let implicitUsings=false
     let includes
-    let assets
+    let assets,base,settings
     if(definition.endsWith('.csproj')){
         const xml=read(definition)
         if(/<Using\b/i.test(xml))throw Error('Custom global imports in '+definition)
@@ -84,35 +88,18 @@ function inventory(root,changed){
             if(includes.some(f=>/[*?;$]/.test(f)||f.startsWith('../')))throw Error('Unresolved compile inputs')
         }else if(/<Compile\b/i.test(xml))throw Error('Unresolved compile items')
     }else if(definition){
-        const settings=JSON.parse(read(definition))
+        settings=JSON.parse(read(definition))
         if(settings.includePlatforms?.length||settings.excludePlatforms?.length||settings.defineConstraints?.length)throw Error('Unsupported assembly conditions')
         assets=unityAssets(definition)
         const metadata=read(path.posix.join(path.posix.dirname(assets),'ProjectSettings/ProjectVersion.txt'))
         const editor=metadata.match(/^m_EditorVersion:\s*([\w.]+)\s*$/m)?.[1]
         if(!editor)throw Error('Cannot identify Unity editor')
-        const base=process.env.UNITY_EDITOR_PATH?path.dirname(process.env.UNITY_EDITOR_PATH):path.join(path.parse(root).root,'Unity Hub','Editor',editor,'Editor')
+        base=process.env.UNITY_EDITOR_PATH?path.dirname(process.env.UNITY_EDITOR_PATH):path.join(path.parse(root).root,'Unity Hub','Editor',editor,'Editor')
         if(path.basename(path.dirname(base))!==editor)throw Error('Unity version mismatch: '+editor)
-        const projectDir=path.posix.dirname(assets)
-        const artifacts=path.posix.join(projectDir,'Library/Bee/artifacts')
-        const responses=fs.existsSync(path.join(root,artifacts))?fs.readdirSync(path.join(root,artifacts),{recursive:true}).filter(p=>path.basename(p)===settings.name+'.rsp'):[]
-        if(responses.length!==1)throw Error('Need one Unity assembly response file for '+settings.name)
-        const response=read(path.posix.join(artifacts,responses[0].replaceAll('\\','/')))
-        const references=response.split(/\r?\n/).filter(s=>/^[-/](?:r|reference):/i.test(s))
-        const projectRoot=path.resolve(root,projectDir)
-        const editorRoot=path.resolve(base,'Data')
-        unity=references.map(line=>{
-            const name=line.match(/^[-/](?:r|reference):"([^"]+\.dll)"$/i)?.[1]
-            if(!name)throw Error('Unsupported Unity reference '+line)
-            const file=path.resolve(projectRoot,name)
-            if(![editorRoot,projectRoot].some(dir=>file.startsWith(dir+path.sep))||fs.realpathSync(file)!==file)throw Error('Unresolved Unity reference '+file)
-            files.set(file,digest(fs.readFileSync(file)))
-            return file
-        })
-        if(!unity.includes(path.join(editorRoot,'Managed','UnityEngine','UnityEngine.CoreModule.dll')))throw Error('Missing Unity engine metadata')
     }
     function collect(dir,linked){
         const entries=fs.readdirSync(path.join(root,dir),{withFileTypes:true})
-        if(!linked&&dir!==folder&&entries.some(e=>/\.(asmdef|asmref)$/i.test(e.name)||(!unity&&/\.csproj$/i.test(e.name))))return
+        if(!linked&&dir!==folder&&entries.some(e=>/\.(asmdef|asmref)$/i.test(e.name)||(!assets&&/\.csproj$/i.test(e.name))))return
         for(const e of entries){
             if(e.name==='.git'||(e.name==='$Trash'&&(dir==='.'||path.resolve(root,dir,e.name)===temporary)))continue
             const file=path.posix.join(dir,e.name)
@@ -123,10 +110,10 @@ function inventory(root,changed){
             }else if(/\.(cs|rsp|props|targets|asmdef|asmref|csproj)$/i.test(e.name))read(file)
         }
     }
-    if(includes)includes.forEach(read)
-    else collect(folder)
-    if(assets){
-        const settings=JSON.parse(read(definition))
+    const packageTarget=assets&&!definition.startsWith(assets+'/')
+    if(includes)includes.forEach(f=>read(f))
+    else if(!packageTarget)collect(folder)
+    if(assets&&!packageTarget){
         const guidFile=definition+'.meta'
         const guid=fs.existsSync(path.join(root,guidFile))?read(guidFile).match(/^guid:\s*([a-f\d]+)/mi)?.[1]:null
         for(const asset of fs.readdirSync(path.join(root,assets),{recursive:true})){
@@ -137,7 +124,14 @@ function inventory(root,changed){
             if(reference===settings.name||reference==='GUID:'+guid)collect(path.posix.dirname(file),true)
         }
     }
-    return {root,files,unity,implicitUsings,signature:digest(JSON.stringify([root,...files]))}
+    if(assets){
+        const track=file=>{
+            if(!files.has(file))files.set(file,digest(fs.readFileSync(file)))
+        }
+        const projectSources=packageTarget?null:[...files.keys()].filter(f=>/\.cs$/i.test(f))
+        unity=resolveUnity(root,assets,base,settings,read,track,projectSources,new Set(names))
+    }
+    return {root,files,unity,implicitUsings,signature:digest(JSON.stringify([root,unity?.context,...files]))}
 }
 function proofGraph(variants){
     const methods={},paths=new Map()
@@ -146,19 +140,29 @@ function proofGraph(variants){
         if(graph.gaps.length)throw Error('Caller trace blocked: '+graph.gaps.slice(0,5).join(', '))
         const key=id=>build+'/'+id
         for(const [id,m] of Object.entries(graph.methods))methods[key(id)]=m
-        for(const target of graph.targets){
+        for(const changed of graph.targets){
+            function expand(target,route,seen){
+                if(seen.has(target))throw Error('Recursive callee requires confirmation: '+target)
+                if(paths.size>=128)throw Error('Caller path limit reached')
+                const next=graph.calls.filter(e=>e.Caller===target)
+                const boundaries=graph.boundaries.filter(e=>e.Caller===target)
+                if(target===changed||!next.length||boundaries.length||graph.methods[target].Assembly!==graph.methods[changed].Assembly){
+                    const sites=route.map(e=>({...e,Caller:key(e.Caller),Target:key(e.Target)}))
+                    const id=JSON.stringify([build,changed,target,route])
+                    paths.set(id,{changed:key(changed),target:key(target),route:sites,builds:[build],boundaries:boundaries.map(e=>({...e,Caller:key(target)}))})
+                }
+                for(const edge of next)expand(edge.Target,[...route,edge],new Set([...seen,target]))
+            }
             function visit(current,route,seen){
                 if(seen.has(current))throw Error('Recursive path requires confirmation: '+current)
                 if(paths.size>128)throw Error('Caller path limit reached')
                 const incoming=graph.edges.filter(edge=>edge.Target===current)
                 if(graph.entries.includes(current)){
-                    const id=JSON.stringify([build,target,route])
-                    const sites=route.map(e=>({...e,Caller:key(e.Caller),Target:key(e.Target)}))
-                    paths.set(id,{target:key(target),route:sites,builds:[build]})
+                    expand(changed,route,new Set())
                 }else if(!incoming.length)throw Error('Unresolved entry: '+current+' in '+build)
                 for(const edge of incoming)visit(edge.Caller,[edge,...route],new Set([...seen,current]))
             }
-            visit(target,[],new Set())
+            visit(changed,[],new Set())
         }
     }
     return {methods,paths:[...paths.values()]}
@@ -186,13 +190,14 @@ function analyze(home,snapshot,targets){
     const builds=path.join(home,'$Trash','tracer')
     fs.mkdirSync(builds,{recursive:true})
     const output=fs.mkdtempSync(path.join(builds,'build-'))
-    const env={...process.env,DOTNET_CLI_HOME:builds,DOTNET_CLI_TELEMETRY_OPTOUT:'1',DOTNET_NOLOGO:'1',DOTNET_GENERATE_ASPNET_CERTIFICATE:'false'}
+    const env={...process.env,DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE:'true',DOTNET_CLI_HOME:builds,DOTNET_CLI_TELEMETRY_OPTOUT:'1',DOTNET_NOLOGO:'1',DOTNET_GENERATE_ASPNET_CERTIFICATE:'false'}
     try{
         execFileSync('dotnet',['build',project,'-c','Release','--artifacts-path',output,'--nologo','-p:NuGetAudit=false','-p:ImportDirectoryBuildProps=false','-p:ImportDirectoryBuildTargets=false'],{...options,env,cwd:tool})
         const Files=[...snapshot.files.keys()].filter(f=>/\.cs$/i.test(f))
-        const input=JSON.stringify({Files,Targets:targets,UnityReferences:snapshot.unity,HasImplicitUsings:snapshot.implicitUsings})
+        const input=JSON.stringify({Files,Targets:targets,Units:snapshot.unity?.units,HasImplicitUsings:snapshot.implicitUsings})
         const variants=JSON.parse(execFileSync('dotnet',[path.join(output,'bin','CallTrace','release','CallTrace.dll')],{...options,env,cwd:snapshot.root,input}))
         const graph=proofGraph(variants)
+        if(snapshot.unity)graph.unity=snapshot.unity.context
         if(JSON.stringify(graph).length>140000)throw Error('Caller trace too large. Narrow the change.')
         return graph
     }finally{fs.rmSync(output,{recursive:true,force:true})}
@@ -200,7 +205,7 @@ function analyze(home,snapshot,targets){
 function prepare(home,root,tmp,data,previous){
     const edits=new Map()
     for(const [file,analysis] of Object.entries(data.analysis)){
-        if(!/\.cs$/i.test(file)||analysis.excluded)continue
+        if(!/\.cs$/i.test(file)||(analysis.excluded&&!/(^|\/)(Library\/PackageCache|Packages)\/com\.oojjrs\./.test(file)))continue
         const lines=ranges(tmp,file)
         if(lines.length)edits.set(file,lines)
     }
@@ -234,8 +239,9 @@ function required(trace){
     const graph=trace?.evidence
     if(!graph)return {}
     const proofs={}
-    graph.paths.forEach(({target,route,builds},i)=>{
-        proofs['trace#'+i]={target,method:graph.methods[target].Name,builds,sites:route.map(e=>[e.Caller,e.Line,e.Offset,e.End])}
+    graph.paths.forEach(({changed,target,route,builds,boundaries},i)=>{
+        const method=graph.methods[target]
+        proofs['trace#'+i]={changed,target,method:method.Name,assembly:method.Assembly,builds,sites:route.map(e=>[e.Caller,e.Line,e.Offset,e.End,e.Target]),boundaries:boundaries.map(e=>[e.Line,e.Target])}
     })
     return proofs
 }
@@ -243,7 +249,7 @@ function remember(home,trace,verdict){
     if(!trace?.evidence)return
     const {evidence,...identity}=trace
     const guarantees=Object.entries(required(trace)).map(([id,target])=>({...target,reason:verdict.resolutions[id].reason}))
-    const record={...identity,guarantees,source:verdict.source}
+    const record={...identity,guarantees,source:verdict.source,unity:evidence.unity}
     const db=database(home)
     try{db.prepare('insert or replace into approved values(?,?)').run(trace.key,JSON.stringify(record))}
     finally{db.close()}
