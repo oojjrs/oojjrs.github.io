@@ -29,6 +29,22 @@ Apply the loaded rules to each new request. This document owns the scope, condit
    - A push may target only the project's positively identified dedicated repository, determined from the explicit project or its saved checkout. Other repositories consulted are reference-only, even if a later push request comes from the wrong context. An ambiguous or mismatched target blocks the push.
    - For branch pushes or branch-backed publication, integrate upstream changes on the intended branch. Use fast-forward when only behind and rebase on divergence unless the user explicitly chose a merge. Preserve existing local commits unless the user requests a history change. Normal upstream activity does not justify an alternate branch or worktree. Retain recoverable copies of dirty state through verified restoration. Completion requires the original checkout's target branch at the verified remote tip with its index, working changes and untracked files restored.
    - An explicitly requested merge, rebase, cherry-pick or revert permits normal working-tree and index changes and only the minimum conflict resolution required. Every requested outcome must be completed or reported as blocked.
+   - **자동 리뷰 적용 범위** — 제품의 일부로 직접 설계하고 유지보수할 구현물
+
+     | 대상 | 자동 리뷰 |
+     |---|---|
+     | 자체 게임 클라이언트·서버 | O |
+     | 자체 애플리케이션·서비스 | O |
+     | 자체 라이브러리(`oh`, `oui`, `oplat` 등) | O |
+     | 기능 구현에 관련된 프리팹 | O |
+     | Codex 스킬·지침·StyleReview 자체와 DB | X |
+     | 작업용 도구·임시 스크립트 | X |
+     | 문서·이미지·음원 | X |
+     | 외부 SDK·자동 생성 코드 | X |
+
+     - **섞인 작업** — 대상 구현의 변경분만 리뷰하고 나머지는 필요할 때 근거로 읽어.
+     - 제외 대상도 명시적으로 리뷰를 요청하면 수행하고, 라이브러리에는 해당 영역의 규칙만 적용해.
+
 6. **Technology.** Respect the existing stack. Prefer PowerShell and .NET for new standalone Windows automation or web work without an established stack. Do not expand a legacy or rejected stack without a task-specific reason.
 7. **Text format.** Preserve existing encoding and line endings unless conversion is requested. New text files use UTF-8 without BOM and CRLF.
 8. **Working files and memory.** Keep reads and context proportional to the task. Use the literal `$Trash` directory directly under the project root for controllable temporary and intermediate material, or under the working directory for tasks without a project. All contents there are disposable. Output elsewhere is disposable only if known to have been created solely as temporary or generated material by this task. Never move protected user or parallel work into `$Trash` without a request. Document writing rules 4 and 5 govern memory initialization, recording, cleanup and resumption.
