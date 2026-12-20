@@ -1,0 +1,251 @@
+'use strict'
+const fs=require('node:fs')
+const path=require('node:path')
+const {createHash}=require('node:crypto')
+const {execFileSync,spawnSync}=require('node:child_process')
+const {DatabaseSync}=require('node:sqlite')
+const digest=x=>createHash('sha256').update(x).digest('hex')
+const options={windowsHide:true,encoding:'utf8',maxBuffer:64*1024*1024,timeout:120000}
+const tool=path.join(__dirname,'CallTrace')
+const source=path.join(tool,'Program.cs')
+const project=path.join(tool,'CallTrace.csproj')
+const version=digest([__filename,source,project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
+
+function inventory(root,changed){
+    const temporary=path.resolve(root,'$Trash')
+    const repo=spawnSync('git',['--no-optional-locks','-C',root,'rev-parse','--show-toplevel'],options)
+    if(repo.status===0)root=fs.realpathSync(repo.stdout.trim())
+    else if(repo.error||!repo.stderr.includes('not a git repository'))throw Error('Cannot inspect project root')
+    const units=new Map()
+    const files=new Map()
+    function read(file){
+        const full=path.join(root,file)
+        if(fs.realpathSync(full)!==full)throw Error('Linked input '+file)
+        const bytes=fs.readFileSync(full)
+        files.set(file,digest(bytes))
+        return bytes.toString('utf8').replace(/^\uFEFF/,'')
+    }
+    function unityAssets(file){
+        const match=file.match(/^(?:.*?\/)?Assets\//)
+        if(!match)throw Error('No Unity project for '+file)
+        return match[0].slice(0,-1)
+    }
+    function resolveReference(file){
+        const reference=JSON.parse(read(file)).reference
+        if(!reference)throw Error('Missing assembly reference '+file)
+        const dir=unityAssets(file)
+        const matches=[]
+        for(const name of fs.readdirSync(path.join(root,dir),{recursive:true})){
+            if(!/\.asmdef$/i.test(name))continue
+            const def=path.posix.join(dir,name.replaceAll('\\','/'))
+            if(reference.startsWith('GUID:')){
+                if(fs.existsSync(path.join(root,def+'.meta'))&&read(def+'.meta').match(/^guid:\s*([a-f\d]+)/mi)?.[1]===reference.slice(5))matches.push(def)
+            }else if(JSON.parse(read(def)).name===reference)matches.push(def)
+        }
+        if(matches.length!==1)throw Error('Unresolved assembly reference '+file)
+        return matches[0]
+    }
+    function unit(file){
+        const assets=file.match(/^(?:.*?\/)?Assets\//)
+        const isUnity=assets&&fs.existsSync(path.join(root,assets[0],'../ProjectSettings/ProjectVersion.txt'))
+        let dir=path.posix.dirname(file)
+        for(;;){
+            if(units.has(dir))return units.get(dir)
+            const defs=fs.readdirSync(path.join(root,dir)).filter(n=>/\.(asmdef|asmref)$/i.test(n)||(!isUnity&&/\.csproj$/i.test(n)))
+            if(defs.length){
+                if(defs.length!==1)throw Error('Ambiguous assembly: '+dir)
+                const fileName=path.posix.join(dir,defs[0])
+                const definition=/\.asmref$/i.test(fileName)?resolveReference(fileName):fileName
+                units.set(dir,definition)
+                return definition
+            }
+            if(isUnity&&dir+'/'===assets[0])throw Error('Missing Unity assembly definition for '+file)
+            if(dir==='.')return ''
+            dir=path.posix.dirname(dir)
+        }
+    }
+    const names=changed.map(f=>path.relative(root,path.resolve(f)).replaceAll('\\','/'))
+    const selected=new Set(names.map(unit))
+    if(selected.size!==1)throw Error('Multiple compilation units need separate caller evidence')
+    const definition=[...selected][0]
+    const folder=definition?path.posix.dirname(definition):'.'
+    let unity=null
+    let implicitUsings=false
+    let includes
+    let assets
+    if(definition.endsWith('.csproj')){
+        const xml=read(definition)
+        if(/<Using\b/i.test(xml))throw Error('Custom global imports in '+definition)
+        implicitUsings=/<ImplicitUsings>\s*(enable|true)\s*<\/ImplicitUsings>/i.test(xml)
+        if(implicitUsings&&!/<Project\s+Sdk="Microsoft\.NET\.Sdk"/i.test(xml))throw Error('Unresolved SDK imports')
+        if(/<ProjectReference\b|<Compile\b[^>]*(?:Condition|Remove|Exclude)\s*=|<Import\b/i.test(xml))throw Error('Unsupported source selection in '+definition)
+        if(/<EnableDefaultCompileItems>\s*false\s*<\/EnableDefaultCompileItems>/i.test(xml)){
+            includes=[...xml.matchAll(/<Compile\s+Include="([^"]+)"/gi)].map(m=>path.posix.join(folder,m[1].replaceAll('\\','/')))
+            if(includes.some(f=>/[*?;$]/.test(f)||f.startsWith('../')))throw Error('Unresolved compile inputs')
+        }else if(/<Compile\b/i.test(xml))throw Error('Unresolved compile items')
+    }else if(definition){
+        const settings=JSON.parse(read(definition))
+        if(settings.includePlatforms?.length||settings.excludePlatforms?.length||settings.defineConstraints?.length)throw Error('Unsupported assembly conditions')
+        assets=unityAssets(definition)
+        const metadata=read(path.posix.join(path.posix.dirname(assets),'ProjectSettings/ProjectVersion.txt'))
+        const editor=metadata.match(/^m_EditorVersion:\s*([\w.]+)\s*$/m)?.[1]
+        if(!editor)throw Error('Cannot identify Unity editor')
+        const base=process.env.UNITY_EDITOR_PATH?path.dirname(process.env.UNITY_EDITOR_PATH):path.join(path.parse(root).root,'Unity Hub','Editor',editor,'Editor')
+        if(path.basename(path.dirname(base))!==editor)throw Error('Unity version mismatch: '+editor)
+        const projectDir=path.posix.dirname(assets)
+        const artifacts=path.posix.join(projectDir,'Library/Bee/artifacts')
+        const responses=fs.existsSync(path.join(root,artifacts))?fs.readdirSync(path.join(root,artifacts),{recursive:true}).filter(p=>path.basename(p)===settings.name+'.rsp'):[]
+        if(responses.length!==1)throw Error('Need one Unity assembly response file for '+settings.name)
+        const response=read(path.posix.join(artifacts,responses[0].replaceAll('\\','/')))
+        const references=response.split(/\r?\n/).filter(s=>/^[-/](?:r|reference):/i.test(s))
+        const projectRoot=path.resolve(root,projectDir)
+        const editorRoot=path.resolve(base,'Data')
+        unity=references.map(line=>{
+            const name=line.match(/^[-/](?:r|reference):"([^"]+\.dll)"$/i)?.[1]
+            if(!name)throw Error('Unsupported Unity reference '+line)
+            const file=path.resolve(projectRoot,name)
+            if(![editorRoot,projectRoot].some(dir=>file.startsWith(dir+path.sep))||fs.realpathSync(file)!==file)throw Error('Unresolved Unity reference '+file)
+            files.set(file,digest(fs.readFileSync(file)))
+            return file
+        })
+        if(!unity.includes(path.join(editorRoot,'Managed','UnityEngine','UnityEngine.CoreModule.dll')))throw Error('Missing Unity engine metadata')
+    }
+    function collect(dir,linked){
+        const entries=fs.readdirSync(path.join(root,dir),{withFileTypes:true})
+        if(!linked&&dir!==folder&&entries.some(e=>/\.(asmdef|asmref)$/i.test(e.name)||(!unity&&/\.csproj$/i.test(e.name))))return
+        for(const e of entries){
+            if(e.name==='.git'||(e.name==='$Trash'&&(dir==='.'||path.resolve(root,dir,e.name)===temporary)))continue
+            const file=path.posix.join(dir,e.name)
+            if(e.isSymbolicLink())throw Error('Unresolved trace link: '+file)
+            if(e.isDirectory()){
+                if(dir===folder&&definition.endsWith('.csproj')&&/^(bin|obj)$/i.test(e.name))continue
+                collect(file)
+            }else if(/\.(cs|rsp|props|targets|asmdef|asmref|csproj)$/i.test(e.name))read(file)
+        }
+    }
+    if(includes)includes.forEach(read)
+    else collect(folder)
+    if(assets){
+        const settings=JSON.parse(read(definition))
+        const guidFile=definition+'.meta'
+        const guid=fs.existsSync(path.join(root,guidFile))?read(guidFile).match(/^guid:\s*([a-f\d]+)/mi)?.[1]:null
+        for(const asset of fs.readdirSync(path.join(root,assets),{recursive:true})){
+            if(!/\.asmref$/i.test(asset))continue
+            const file=path.posix.join(assets,asset.replaceAll('\\','/'))
+            const reference=JSON.parse(read(file)).reference
+            if(!reference||(!guid&&reference.startsWith('GUID:')))throw Error('Unresolved assembly reference '+file)
+            if(reference===settings.name||reference==='GUID:'+guid)collect(path.posix.dirname(file),true)
+        }
+    }
+    return {root,files,unity,implicitUsings,signature:digest(JSON.stringify([root,...files]))}
+}
+function proofGraph(variants){
+    const methods={},paths=new Map()
+    for(const [build,graph] of Object.entries(variants)){
+        if(!graph)continue
+        if(graph.gaps.length)throw Error('Caller trace blocked: '+graph.gaps.slice(0,5).join(', '))
+        const key=id=>build+'/'+id
+        for(const [id,m] of Object.entries(graph.methods))methods[key(id)]=m
+        for(const target of graph.targets){
+            function visit(current,route,seen){
+                if(seen.has(current))throw Error('Recursive path requires confirmation: '+current)
+                if(paths.size>128)throw Error('Caller path limit reached')
+                const incoming=graph.edges.filter(edge=>edge.Target===current)
+                if(graph.entries.includes(current)){
+                    const id=JSON.stringify([build,target,route])
+                    const sites=route.map(e=>({...e,Caller:key(e.Caller),Target:key(e.Target)}))
+                    paths.set(id,{target:key(target),route:sites,builds:[build]})
+                }else if(!incoming.length)throw Error('Unresolved entry: '+current+' in '+build)
+                for(const edge of incoming)visit(edge.Caller,[edge,...route],new Set([...seen,current]))
+            }
+            visit(target,[],new Set())
+        }
+    }
+    return {methods,paths:[...paths.values()]}
+}
+function ranges(tmp,file){
+    const before=path.join(tmp,'before',file)
+    if(!fs.existsSync(before))return [[1,2147483647]]
+    const diff=spawnSync('git',['-c','core.autocrlf=false','diff','--no-index','--no-ext-diff','--no-textconv','-U0','--',before,path.join(tmp,'after',file)],options)
+    if(diff.status===0)return []
+    if(diff.status!==1)throw Error('Cannot find changed methods in '+file)
+    const lines=[...diff.stdout.matchAll(/^@@ -[\d,]+ \+(\d+)(?:,(\d+))? @@/gm)].map(m=>{
+        const start=Number(m[1])
+        if(m[2]==='0')return [start+1,start]
+        return [start,start+Number(m[2]??1)-1]
+    })
+    if(!lines.length)throw Error('No readable C# diff for '+file)
+    return lines
+}
+function database(home){
+    const db=new DatabaseSync(path.join(home,'trace-cache.sqlite'))
+    db.exec('pragma busy_timeout=5000;create table if not exists approved(key text primary key, record text not null)')
+    return db
+}
+function analyze(home,snapshot,targets){
+    const builds=path.join(home,'$Trash','tracer')
+    fs.mkdirSync(builds,{recursive:true})
+    const output=fs.mkdtempSync(path.join(builds,'build-'))
+    const env={...process.env,DOTNET_CLI_HOME:builds,DOTNET_CLI_TELEMETRY_OPTOUT:'1',DOTNET_NOLOGO:'1',DOTNET_GENERATE_ASPNET_CERTIFICATE:'false'}
+    try{
+        execFileSync('dotnet',['build',project,'-c','Release','--artifacts-path',output,'--nologo','-p:NuGetAudit=false','-p:ImportDirectoryBuildProps=false','-p:ImportDirectoryBuildTargets=false'],{...options,env,cwd:tool})
+        const Files=[...snapshot.files.keys()].filter(f=>/\.cs$/i.test(f))
+        const input=JSON.stringify({Files,Targets:targets,UnityReferences:snapshot.unity,HasImplicitUsings:snapshot.implicitUsings})
+        const variants=JSON.parse(execFileSync('dotnet',[path.join(output,'bin','CallTrace','release','CallTrace.dll')],{...options,env,cwd:snapshot.root,input}))
+        const graph=proofGraph(variants)
+        if(JSON.stringify(graph).length>140000)throw Error('Caller trace too large. Narrow the change.')
+        return graph
+    }finally{fs.rmSync(output,{recursive:true,force:true})}
+}
+function prepare(home,root,tmp,data,previous){
+    const edits=new Map()
+    for(const [file,analysis] of Object.entries(data.analysis)){
+        if(!/\.cs$/i.test(file)||analysis.excluded)continue
+        const lines=ranges(tmp,file)
+        if(lines.length)edits.set(file,lines)
+    }
+    const changed=[...edits.keys()]
+    if(!changed.length)return
+    const snapshot=inventory(root,changed.map(f=>path.resolve(root,f)))
+    const targets={}
+    for(const file of changed){
+        const name=path.relative(snapshot.root,path.resolve(root,file)).replaceAll('\\','/')
+        if(snapshot.files.get(name)!==data.files[file])throw Error('Missing or changed C# source '+file)
+        targets[name]=edits.get(file)
+    }
+    const key=digest(JSON.stringify([version,snapshot.root,targets,Object.keys(targets).map(f=>snapshot.files.get(f)),data.guide.scope]))
+    if(previous){
+        if(key!==previous.key||snapshot.signature!==previous.fingerprint)throw Error('Caller evidence changed. Review again.')
+        return previous
+    }
+    const db=database(home)
+    try{
+        const row=db.prepare('select record from approved where key=?').get(key)
+        if(row){
+            const cached=JSON.parse(row.record)
+            if(cached.key===key&&cached.fingerprint===snapshot.signature)return cached
+        }
+    }finally{db.close()}
+    const graph=analyze(home,snapshot,targets)
+    if(snapshot.signature!==inventory(root,changed.map(f=>path.resolve(root,f))).signature)throw Error('Sources changed during trace')
+    return {key,fingerprint:snapshot.signature,evidence:graph}
+}
+function required(trace){
+    const graph=trace?.evidence
+    if(!graph)return {}
+    const proofs={}
+    graph.paths.forEach(({target,route,builds},i)=>{
+        proofs['trace#'+i]={target,method:graph.methods[target].Name,builds,sites:route.map(e=>[e.Caller,e.Line,e.Offset,e.End])}
+    })
+    return proofs
+}
+function remember(home,trace,verdict){
+    if(!trace?.evidence)return
+    const {evidence,...identity}=trace
+    const guarantees=Object.entries(required(trace)).map(([id,target])=>({...target,reason:verdict.resolutions[id].reason}))
+    const record={...identity,guarantees,source:verdict.source}
+    const db=database(home)
+    try{db.prepare('insert or replace into approved values(?,?)').run(trace.key,JSON.stringify(record))}
+    finally{db.close()}
+}
+module.exports={prepare,required,remember}
