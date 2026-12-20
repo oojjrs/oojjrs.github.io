@@ -6,7 +6,8 @@ const {createHash,randomUUID}=require('node:crypto')
 const {spawnSync}=require('node:child_process')
 const [action,id,...args]=process.argv.slice(2)
 const root=fs.realpathSync('.')
-const home=process.env.STYLE_REVIEW_HOME||'H:/StyleReview'
+const managed=path.resolve(__dirname,'../../.oojjrs-style-review',require('./StyleReview.json').revision,'StyleReview')
+const home=process.env.STYLE_REVIEW_HOME||(fs.existsSync(managed)?managed:'H:/StyleReview')
 const ensure=(ok,msg)=>{if(!ok)throw Error(msg)}
 const text=x=>typeof x==='string'&&x.trim().length>0
 const usage='start ID SCOPE FILE... | add ID FILE... | review ID "REQUIREMENTS AND INTENT" | decide ID | show ID'
@@ -182,6 +183,7 @@ function main(){
     ensure(path.dirname(root)!==root,'Run in the project directory')
     for(let d=dir;d!==root;d=path.dirname(d))if(fs.existsSync(d))ensure(fs.realpathSync(d)===d,'Linked review folder')
     const start=action==='start'
+    if(start||action==='review')ensure(fs.existsSync(path.join(home,'review.cjs')),'StyleReview is missing. Run the full skill installer with private repository access.')
     if(start){
         ensure(!fs.existsSync(dir)&&args.length>=2&&/^[a-z0-9_.,/-]+$/i.test(args[0]),usage)
         fs.mkdirSync(path.join(dir,'base'),{recursive:true})

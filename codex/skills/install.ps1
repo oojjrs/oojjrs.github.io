@@ -330,6 +330,68 @@ Assert-NoReparsePointInPath -Path $Destination
 New-Item -ItemType Directory -Force -Path $Destination | Out-Null
 $destinationRoot = $Destination + [System.IO.Path]::DirectorySeparatorChar
 
+function Install-StyleReview {
+    $scripts = Join-Path $Destination 'oojjrs-guidelines/scripts'
+    $revision = (Get-Content -LiteralPath (Join-Path $scripts 'StyleReview.json') -Raw | ConvertFrom-Json).revision
+    if ($revision -cnotmatch '^[a-f0-9]{40}$') { throw 'Invalid StyleReview revision.' }
+
+    $store = Join-Path $Destination '.oojjrs-style-review'
+    $release = Join-Path $store $revision
+    $trash = Join-Path $store '$Trash'
+    Assert-NoReparsePointInPath $release
+    Assert-NoReparsePointInPath $trash
+    if (Test-Path -LiteralPath $release) {
+        Assert-NoReparsePointsInTree $release
+        foreach ($file in @('review.cjs','decisions.sqlite','catalog.sqlite','evidence.sqlite','$Trash/build/bin/Scan/release/Scan.dll')) {
+            if (-not [IO.File]::Exists((Join-Path $release "StyleReview/$file"))) { throw "Incomplete StyleReview installation: $release" }
+        }
+        Write-Host "StyleReview $revision already installed."
+        return
+    }
+
+    [void][IO.Directory]::CreateDirectory($trash)
+    $work = Get-ContainedPath -RootPrefix ($trash + [IO.Path]::DirectorySeparatorChar) -Candidate (Join-Path $trash ([guid]::NewGuid().ToString('N'))) -Operation 'prepare StyleReview'
+    $source = Join-Path $work 'source'
+    $bundle = Join-Path $work 'bundle'
+    $runtime = Join-Path $bundle 'StyleReview'
+    $prompt = $env:GIT_TERMINAL_PROMPT
+    $interactive = $env:GCM_INTERACTIVE
+    try {
+        $env:GIT_TERMINAL_PROMPT = '0'
+        $env:GCM_INTERACTIVE = 'never'
+        git init -q $source
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot prepare StyleReview checkout.' }
+        $auth = @()
+        if (Test-CommandAvailable 'gh') { $auth = @('-c','credential.helper=!gh auth git-credential') }
+        git -C $source @auth fetch --quiet --no-tags --depth=1 https://github.com/oojjrs/StyleReview.git $revision
+        if ($LASTEXITCODE -ne 0) { throw 'StyleReview requires GitHub access to the private oojjrs/StyleReview repository.' }
+        if ((git -C $source rev-parse FETCH_HEAD) -cne $revision) { throw 'StyleReview revision mismatch.' }
+        git -C $source checkout --quiet --detach $revision
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot check out StyleReview.' }
+
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $source 'guidelines.zip'), (Join-Path $bundle 'oojjrs.github.io'))
+        node --no-warnings (Join-Path $source 'archive.cjs') restore (Join-Path $source 'db-parts') $runtime | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'StyleReview database restore failed.' }
+        Get-ChildItem -LiteralPath $source -Filter '*.cjs' -File | Copy-Item -Destination $runtime
+        Copy-Item -LiteralPath (Join-Path $source 'syntax') -Destination $runtime -Recurse
+        node (Join-Path $runtime 'scan.cjs') compile
+        if ($LASTEXITCODE -ne 0) { throw 'StyleReview requires the .NET 10 SDK.' }
+        node --no-warnings (Join-Path $runtime 'review.cjs') guide all | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'StyleReview guideline verification failed.' }
+        [IO.Directory]::Move($bundle, $release)
+        Write-Host "StyleReview $revision installed."
+    } finally {
+        $env:GIT_TERMINAL_PROMPT = $prompt
+        $env:GCM_INTERACTIVE = $interactive
+        if ([IO.Directory]::Exists($work)) {
+            Assert-NoReparsePointInPath $work
+            Assert-NoReparsePointsInTree $work
+            Remove-Item -LiteralPath $work -Recurse -Force
+        }
+    }
+}
+
 function Invoke-SkillRefresh {
     if (-not $automatic) { Assert-NoReparsePointsInTree $Destination }
     $manifest = Get-RemoteSkillManifest
@@ -482,6 +544,7 @@ function Invoke-SkillRefresh {
         }
     }
 
+    Install-StyleReview
     Write-Host "Skill sync at $($manifest.Commit): $($manifest.Skills.Count) skills and $($manifest.Files.Count) files checked; $($pendingUpdates.Count) downloaded, $unchangedCount unchanged; $staleFileCount stale files and $staleSkillCount stale skill folders removed."
 }
 
