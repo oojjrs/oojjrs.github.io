@@ -11,12 +11,16 @@ const source=path.join(tool,'Program.cs')
 const project=path.join(tool,'CallTrace.csproj')
 const {resolveUnity}=require('./Unity-Trace.cjs')
 const sources=require('./Review-Sources.cjs')
-const version=digest([__filename,require.resolve('./Review-Code.cjs'),require.resolve('./Review-Sources.cjs'),require.resolve('./Review-Lookup.cjs'),require.resolve('./Unity-Trace.cjs'),source,path.join(tool,'Dispatch.cs'),path.join(tool,'ReviewFacts.cs'),path.join(tool,'Consumers.cs'),project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
+const version=digest([__filename,require.resolve('./Review-Code.cjs'),require.resolve('./Review-Sources.cjs'),require.resolve('./Review-Lookup.cjs'),require.resolve('./Unity-Trace.cjs'),source,path.join(tool,'Dispatch.cs'),path.join(tool,'ReviewFacts.cs'),path.join(tool,'Consumers.cs'),path.join(tool,'Responsibilities.cs'),project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
 
-function inventory(root,changed,cache){
+function inventory(root,changed,cache,projectRoot){
     const temporary=path.resolve(root,'$Trash')
     const repo=spawnSync('git',['--no-optional-locks','-C',root,'rev-parse','--show-toplevel'],options)
-    if(repo.status===0)root=fs.realpathSync(repo.stdout.trim())
+    if(projectRoot)root=fs.realpathSync(projectRoot)
+    else if(repo.status===0){
+        const top=fs.realpathSync(repo.stdout.trim())
+        if(!path.relative(top,root).split(path.sep).includes('$Trash'))root=top
+    }
     else if(repo.error||!repo.stderr.includes('not a git repository'))throw Error('Cannot inspect project root')
     const units=new Map()
     const files=new Map()
@@ -56,6 +60,11 @@ function inventory(root,changed,cache){
         let dir=path.posix.dirname(file)
         for(;;){
             if(units.has(dir))return units.get(dir)
+            if(!fs.existsSync(path.join(root,dir))){
+                if(dir==='.')throw Error('Missing project root')
+                dir=path.posix.dirname(dir)
+                continue
+            }
             const defs=fs.readdirSync(path.join(root,dir)).filter(n=>/\.(asmdef|asmref)$/i.test(n)||(!isUnity&&/\.csproj$/i.test(n)))
             if(defs.length){
                 if(defs.length!==1)throw Error('Ambiguous assembly: '+dir)
@@ -211,7 +220,7 @@ function database(home){
     db.exec('pragma busy_timeout=5000;create table if not exists approved(key text primary key, record text not null)')
     return db
 }
-function analyze(home,snapshot,targets){
+function analyze(home,snapshot,targets,Preview){
     const builds=path.join(home,'$Trash','tracer')
     fs.mkdirSync(builds,{recursive:true})
     const output=fs.mkdtempSync(path.join(builds,'build-'))
@@ -220,8 +229,13 @@ function analyze(home,snapshot,targets){
         execFileSync('dotnet',['build',project,'-c','Release','--disable-build-servers','--artifacts-path',output,'--nologo','-p:NuGetAudit=false','-p:ImportDirectoryBuildProps=false','-p:ImportDirectoryBuildTargets=false'],{...options,env,cwd:tool})
         const SourceOnly=!!snapshot.unity?.context.sourceOnly
         const Files=SourceOnly?snapshot.unity.units.flatMap(unit=>unit.Files):[...snapshot.files.keys()].filter(f=>/\.cs$/i.test(f))
-        const input=JSON.stringify({Files,Targets:targets,Units:SourceOnly?null:snapshot.unity?.units,HasImplicitUsings:snapshot.implicitUsings,SourceOnly})
+        const input=JSON.stringify({Files,Targets:targets,Units:SourceOnly?null:snapshot.unity?.units,HasImplicitUsings:snapshot.implicitUsings,SourceOnly,Preview})
         const variants=JSON.parse(execFileSync('dotnet',[path.join(output,'bin','CallTrace','release','CallTrace.dll')],{...options,env,cwd:snapshot.root,input}))
+        const responsibilities=variants.normal.responsibilities
+        if(variants.unity&&JSON.stringify(variants.unity.responsibilities)!==JSON.stringify(responsibilities))
+            for(const fact of variants.unity.responsibilities)
+                if(!responsibilities.some(r=>JSON.stringify(r)===JSON.stringify(fact)))responsibilities.push({...fact,editor:true})
+        if(Preview)return responsibilities
         const builds=Object.values(variants).filter(Boolean)
         const gaps=builds.flatMap(build=>build.gaps||[])
         const incomplete=gaps.length&&builds.some(build=>build.collections.length)?gaps.slice(0,5).join(', '):null
@@ -233,12 +247,20 @@ function analyze(home,snapshot,targets){
             for(const build of builds)for(const change of build.collections)changes.set(JSON.stringify(change),change)
             graph.collections=[...changes.values()]
         }
+        graph.responsibilities=responsibilities
         graph.consumers=variants.normal.consumers
         if(variants.unity&&JSON.stringify(variants.unity.consumers)!==JSON.stringify(graph.consumers))
             graph.editorConsumers=variants.unity.consumers
         if(snapshot.unity)graph.unity=snapshot.unity.context
         return graph
     }finally{fs.rmSync(output,{recursive:true,force:true})}
+}
+function preview(home,root,dir,files,projectRoot){
+    const changed=files.filter(f=>/\.cs$/i.test(f)).map(f=>path.resolve(root,f))
+    if(!changed.length)return []
+    const snapshot=inventory(root,changed,path.join(dir,'locked'),projectRoot)
+    const targets=Object.fromEntries(changed.map(f=>[path.relative(snapshot.root,f).replaceAll('\\','/'),[[1,2147483647]]]))
+    return analyze(home,snapshot,targets,true)
 }
 function prepare(home,root,tmp,data,previous){
     const edits=new Map()
@@ -249,7 +271,8 @@ function prepare(home,root,tmp,data,previous){
     }
     const changed=[...edits.keys()]
     if(!changed.length)return
-    const snapshot=inventory(root,changed.map(f=>path.resolve(root,f)),path.join(path.dirname(tmp),'locked'))
+    const collect=()=>inventory(root,changed.map(f=>path.resolve(root,f)),path.join(path.dirname(tmp),'locked'),data.project?.root)
+    const snapshot=collect()
     const targets={}
     for(const file of changed){
         const name=path.relative(snapshot.root,path.resolve(root,file)).replaceAll('\\','/')
@@ -279,8 +302,8 @@ function prepare(home,root,tmp,data,previous){
             if(cached.key===key&&cached.fingerprint===snapshot.signature)return attach(cached)
         }
     }finally{db.close()}
-    const graph=analyze(home,snapshot,targets)
-    if(snapshot.signature!==inventory(root,changed.map(f=>path.resolve(root,f)),path.join(path.dirname(tmp),'locked')).signature)throw Error('Sources changed during trace')
+    const graph=analyze(home,snapshot,targets,false)
+    if(snapshot.signature!==collect().signature)throw Error('Sources changed during trace')
     return attach({key,fingerprint:snapshot.signature,evidence:graph})
 }
 function required(trace){
@@ -311,9 +334,9 @@ function remember(home,trace,verdict){
     const {evidence,...identity}=trace
     const guarantees=Object.entries(required(trace)).map(([id,target])=>({...target,reason:verdict.resolutions[id].reason}))
     const sourceFiles=[...new Set(Object.values(evidence.methods).map(m=>m.File))]
-    const record={...identity,guarantees,sourceFiles,collections:evidence.collections,consumers:evidence.consumers,editorConsumers:evidence.editorConsumers,sites:evidence.sites,paths:evidence.paths,source:verdict.source,unity:evidence.unity}
+    const record={...identity,guarantees,sourceFiles,collections:evidence.collections,responsibilities:evidence.responsibilities,consumers:evidence.consumers,editorConsumers:evidence.editorConsumers,sites:evidence.sites,paths:evidence.paths,source:verdict.source,unity:evidence.unity}
     const db=database(home)
     try{db.prepare('insert or replace into approved values(?,?)').run(trace.key,JSON.stringify(record))}
     finally{db.close()}
 }
-module.exports={prepare,required,remember}
+module.exports={preview,prepare,required,remember}

@@ -18,7 +18,7 @@ public sealed partial class Program
         public int[]? Receivers { get; init; }
     }
 
-    private sealed record Input(string[] Files, Dictionary<string, int[][]> Targets, Unit[]? Units, bool HasImplicitUsings, bool SourceOnly);
+    private sealed record Input(string[] Files, Dictionary<string, int[][]> Targets, Unit[]? Units, bool HasImplicitUsings, bool SourceOnly, bool Preview);
 
     private sealed record Method(string Name, string File, int Line, string Body, string Assembly)
     {
@@ -414,9 +414,13 @@ public sealed partial class Program
             }
         }
 
+        var responsibilities = Responsibilities(input, sources, types, names, GetModel);
+        if (input.Preview)
+            return new { responsibilities };
+
         var consumers = TraceConsumers(storage, names, GetModel);
         if (input.SourceOnly)
-            return new { collections, consumers };
+            return new { collections, consumers, responsibilities };
 
         while (pendingMethods.TryDequeue(out var target))
         {
@@ -648,6 +652,6 @@ public sealed partial class Program
             if (tree.GetRoot().ContainsDirectives)
                 CheckInactive(tree, otherTrees[tree.FilePath], input);
         }
-        return new { collections, consumers, calls, boundaries, targets = _targets, methods = _methods, edges = _edges, entries = _entries, gaps = _gaps };
+        return new { collections, consumers, responsibilities, calls, boundaries, targets = _targets, methods = _methods, edges = _edges, entries = _entries, gaps = _gaps };
     }
 }

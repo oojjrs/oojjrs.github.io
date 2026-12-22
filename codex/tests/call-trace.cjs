@@ -348,6 +348,61 @@ public class Producer {
     }
 })
 
+test('responsibility preview discovers the existing owner and its callers before the target exists', () => {
+    const target='Menu.Notice.cs'
+    const file='Coordinator.cs'
+    fs.writeFileSync(path.join(work,file),`class Coordinator {
+    static Coordinator Active { get; set; }
+    void Start() {
+        if (Active != null) Active.Close();
+        Active = this;
+        StartTimer(Settings.Notice.Delay);
+    }
+    void Close() { Active = null; }
+    void StartTimer(int delay) {}
+}
+class Page { void Show() { Menu.Notice.Open(); } }
+class Settings { public class Notice { public static int Delay => 4; } }`)
+    const input={Files:[file],Targets:{[target]:[[1,1000]]},Units:null,HasImplicitUsings:false,SourceOnly:true,Preview:true}
+    const {normal}=JSON.parse(dotnet(['bin/CallTrace/release/CallTrace.dll'],JSON.stringify(input)))
+    const [check]=normal.responsibilities
+    assert.equal(check.file,target)
+    assert.equal(check.callers[0].Line,11)
+    assert.match(check.callers[0].Code,/Menu\.Notice\.Open\(\)/)
+    const owner=check.owners.find(o=>o.Type==='Coordinator')
+    assert.equal(owner.State[0].Line,2)
+    assert.ok(owner.Effects.some(e=>e.Line===4 && e.Code.includes('Active.Close()')))
+    assert.ok(owner.Effects.some(e=>e.Line===5))
+    assert.match(owner.Relation,/candidate/)
+})
+
+test('ownership follows typed members and implementations across partial classes without similar name guesses', () => {
+    const files=['Vendor.cs','Expire.cs','Store.cs']
+    fs.writeFileSync(path.join(work,files[0]),`interface ILease { void Release(); }
+partial class Rental : ILease {
+    static Rental active;
+    public void Release() { active = null; }
+}
+class StoreHelper { void Remove() { System.Console.WriteLine(1); } }`)
+    fs.writeFileSync(path.join(work,files[1]),`partial class Rental {
+    void Start() { active?.Release(); active = this; }
+}`)
+    fs.writeFileSync(path.join(work,files[2]),`class Store {
+    static ILease lease;
+    public static void Clear() { lease.Release(); }
+    static void Main() { Clear(); }
+}`)
+    for(const [Preview,SourceOnly] of [[true,true],[false,true],[false,false]]){
+        const input={Files:files,Targets:{'Store.cs':[[3,3]]},Units:null,HasImplicitUsings:false,Preview,SourceOnly}
+        const {normal}=JSON.parse(dotnet(['bin/CallTrace/release/CallTrace.dll'],JSON.stringify(input)))
+        const [check]=normal.responsibilities
+        const owner=check.owners.find(o=>o.Type==='Rental')
+        assert.ok(owner.State.some(s=>s.File==='Vendor.cs'&&s.Line===3))
+        assert.ok(owner.Effects.some(s=>s.File==='Expire.cs'&&s.Line===2))
+        if(!Preview)assert.ok(check.owners.every(o=>o.Type!=='StoreHelper'))
+    }
+})
+
 test('both compilation variants follow a synchronous predicate into its project helper', () => {
     const runtime=dotnet(['--list-runtimes']).split(/\r?\n/).map(r=>r.match(/^Microsoft\.NETCore\.App (10\.\S+) \[([^\]]+)\]/)).find(Boolean)
     assert.ok(runtime)

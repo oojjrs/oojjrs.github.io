@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="Consumers.cs" />
+    <Compile Include="Responsibilities.cs" />
     <Compile Include="Dispatch.cs" />
     <Compile Include="ReviewFacts.cs" />
     <Reference Include="Microsoft.CodeAnalysis" HintPath="$(MSBuildSDKsPath)/../Roslyn/bincore/Microsoft.CodeAnalysis.dll" />
