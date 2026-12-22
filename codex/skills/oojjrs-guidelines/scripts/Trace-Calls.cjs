@@ -10,7 +10,7 @@ const tool=path.join(__dirname,'CallTrace')
 const source=path.join(tool,'Program.cs')
 const project=path.join(tool,'CallTrace.csproj')
 const {resolveUnity}=require('./Unity-Trace.cjs')
-const version=digest([__filename,require.resolve('./Review-Code.cjs'),require.resolve('./Unity-Trace.cjs'),source,project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
+const version=digest([__filename,require.resolve('./Review-Code.cjs'),require.resolve('./Unity-Trace.cjs'),source,path.join(tool,'Dispatch.cs'),project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
 
 function inventory(root,changed){
     const temporary=path.resolve(root,'$Trash')
@@ -134,38 +134,57 @@ function inventory(root,changed){
     return {root,files,unity,implicitUsings,signature:digest(JSON.stringify([root,unity?.context,...files]))}
 }
 function proofGraph(variants){
-    const methods={},paths=new Map()
+    const methods={},paths=new Map(),sites=[],ids=new Map()
+    function site(edge, key){
+        const {Receivers,Current,...rest}=edge
+        const info={...rest,Caller:key(edge.Caller),Target:key(edge.Target)}
+        const id=JSON.stringify(info)
+        if(!ids.has(id)){
+            ids.set(id,sites.length)
+            sites.push(info)
+        }
+        return ids.get(id)
+    }
     for(const [build,graph] of Object.entries(variants)){
         if(!graph)continue
         if(graph.gaps.length)throw Error('Caller trace blocked: '+graph.gaps.slice(0,5).join(', '))
         const key=id=>build+'/'+id
         for(const [id,m] of Object.entries(graph.methods))methods[key(id)]=m
         for(const changed of graph.targets){
+            const start=paths.size
             function expand(target,route,seen){
                 if(seen.has(target))throw Error('Recursive callee requires confirmation: '+target)
                 if(paths.size>=128)throw Error('Caller path limit reached')
                 const next=graph.calls.filter(e=>e.Caller===target)
                 const boundaries=graph.boundaries.filter(e=>e.Caller===target)
                 if(target===changed||!next.length||boundaries.length||graph.methods[target].Assembly!==graph.methods[changed].Assembly){
-                    const sites=route.map(e=>({...e,Caller:key(e.Caller),Target:key(e.Target)}))
-                    const id=JSON.stringify([build,changed,target,route])
-                    paths.set(id,{changed:key(changed),target:key(target),route:sites,builds:[build],boundaries:boundaries.map(e=>({...e,Caller:key(target)}))})
+                    const sequence=route.map(e=>site(e,key))
+                    const id=JSON.stringify([build,changed,target,sequence])
+                    paths.set(id,{changed:key(changed),target:key(target),route:sequence,builds:[build],boundaries:boundaries.map(e=>({...e,Caller:key(target)}))})
                 }
                 for(const edge of next)expand(edge.Target,[...route,edge],new Set([...seen,target]))
             }
-            function visit(current,route,seen){
+            function visit(current,route,seen,receivers){
                 if(seen.has(current))throw Error('Recursive path requires confirmation: '+current)
                 if(paths.size>128)throw Error('Caller path limit reached')
                 const incoming=graph.edges.filter(edge=>edge.Target===current)
                 if(graph.entries.includes(current)){
                     expand(changed,route,new Set())
                 }else if(!incoming.length)throw Error('Unresolved entry: '+current+' in '+build)
-                for(const edge of incoming)visit(edge.Caller,[edge,...route],new Set([...seen,current]))
+                for(const edge of incoming){
+                    const candidates=receivers && edge.Receivers ? receivers.filter(r=>edge.Receivers.includes(r)) : edge.Receivers
+                    if(candidates?.length===0)continue
+                    visit(edge.Caller,[edge,...route],new Set([...seen,current]),edge.Current?candidates:null)
+                }
             }
             visit(changed,[],new Set())
+            if(paths.size===start){
+                if(!graph.methods[changed].EmptyOverride)throw Error('No compatible caller: '+changed)
+                paths.set(key(changed),{changed:key(changed),target:key(changed),emptyUncalledOverride:true,route:[],builds:[build],boundaries:[]})
+            }
         }
     }
-    return {methods,paths:[...paths.values()]}
+    return {methods,sites,paths:[...paths.values()]}
 }
 function ranges(tmp,file){
     const before=path.join(tmp,'before',file)
@@ -239,9 +258,16 @@ function required(trace){
     const graph=trace?.evidence
     if(!graph)return {}
     const proofs={}
-    graph.paths.forEach(({changed,target,route,builds,boundaries},i)=>{
+    const groups=new Map()
+    graph.paths.forEach(({changed,target,builds,emptyUncalledOverride,boundaries},i)=>{
         const method=graph.methods[target]
-        proofs['trace#'+i]={changed,target,method:method.Name,assembly:method.Assembly,builds,sites:route.map(e=>[e.Caller,e.Line,e.Offset,e.End,e.Target]),boundaries:boundaries.map(e=>[e.Line,e.Target])}
+        const key=JSON.stringify([changed,target,builds])
+        if(!groups.has(key)){
+            const record={changed,target,method:method.Name,assembly:method.Assembly,builds,paths:[],emptyUncalledOverride,boundaries:boundaries.map(e=>[e.Line,e.Target])}
+            proofs['trace#'+groups.size]=record
+            groups.set(key,record)
+        }
+        groups.get(key).paths.push(i)
     })
     return proofs
 }
@@ -249,7 +275,7 @@ function remember(home,trace,verdict){
     if(!trace?.evidence)return
     const {evidence,...identity}=trace
     const guarantees=Object.entries(required(trace)).map(([id,target])=>({...target,reason:verdict.resolutions[id].reason}))
-    const record={...identity,guarantees,source:verdict.source,unity:evidence.unity}
+    const record={...identity,guarantees,sites:evidence.sites,paths:evidence.paths,source:verdict.source,unity:evidence.unity}
     const db=database(home)
     try{db.prepare('insert or replace into approved values(?,?)').run(trace.key,JSON.stringify(record))}
     finally{db.close()}

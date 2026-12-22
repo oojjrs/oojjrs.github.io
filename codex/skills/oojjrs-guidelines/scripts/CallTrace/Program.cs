@@ -10,13 +10,20 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
-public sealed class Program
+public sealed partial class Program
 {
-    private sealed record Edge(string Caller, int Line, int Offset, int End, string Target, string Call);
+    private sealed record Edge(string Caller, int Line, int Offset, int End, string Target, string Call)
+    {
+        public bool Current { get; init; }
+        public int[]? Receivers { get; init; }
+    }
 
     private sealed record Input(string[] Files, Dictionary<string, int[][]> Targets, Unit[]? Units, bool HasImplicitUsings);
 
-    private sealed record Method(string Name, string File, int Line, string Body, string Assembly);
+    private sealed record Method(string Name, string File, int Line, string Body, string Assembly)
+    {
+        public bool EmptyOverride { get; init; }
+    }
 
     private sealed record Unit(string Name, string[] Files, string[] References, string[] Dependencies, string[] Defines);
 
@@ -297,6 +304,53 @@ public sealed class Program
         }
     }
 
+    private static bool IsMaterializedSelector(SemanticModel model, AnonymousFunctionExpressionSyntax lambda)
+    {
+        if (lambda.Parent?.Parent?.Parent is not InvocationExpressionSyntax select || select.Parent?.Parent is not InvocationExpressionSyntax array)
+            return false;
+        return model.GetSymbolInfo(select).Symbol is IMethodSymbol { Name: "Select" } selector &&
+            model.GetSymbolInfo(array).Symbol is IMethodSymbol { Name: "ToArray" } materializer &&
+            selector.ContainingType.ToDisplayString() == "System.Linq.Enumerable" &&
+            SymbolEqualityComparer.Default.Equals(selector.ContainingType, materializer.ContainingType) &&
+            selector.ContainingAssembly.Name is "System.Linq" or "System.Core";
+    }
+
+    private static InvocationExpressionSyntax? EventInvocation(SyntaxNode name)
+    {
+        SyntaxNode access = name.Parent is MemberAccessExpressionSyntax member && member.Name == name ? member : name;
+        if (access.Parent is InvocationExpressionSyntax direct && direct.Expression == access)
+            return direct;
+        if (access.Parent is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Invoke", Parent: InvocationExpressionSyntax invoke })
+            return invoke;
+        if (access.Parent is ConditionalAccessExpressionSyntax { WhenNotNull: InvocationExpressionSyntax { Expression: MemberBindingExpressionSyntax { Name.Identifier.ValueText: "Invoke" } } conditional })
+            return conditional;
+        return null;
+    }
+
+    private void FollowSubscription(IEventSymbol signal, SyntaxNode registration, string key, IEnumerable<SyntaxNode> references, Func<SyntaxTree, SemanticModel> getModel, Queue<SyntaxNode> pending)
+    {
+        foreach (var use in references)
+        {
+            var model = getModel(use.SyntaxTree);
+            if (SymbolEqualityComparer.Default.Equals(GetOriginal(model.GetSymbolInfo(use).Symbol), GetOriginal(signal)) == false)
+                continue;
+            if (use.Ancestors().OfType<AssignmentExpressionSyntax>().Any(a => a.Left.Span.Contains(use.Span) && (a.IsKind(SyntaxKind.AddAssignmentExpression) || a.IsKind(SyntaxKind.SubtractAssignmentExpression))))
+                continue;
+            var call = EventInvocation(use);
+            var owner = use.Ancestors().FirstOrDefault(IsCallable);
+            if (call == null || owner == null || use.Ancestors().TakeWhile(x => x != owner).Any(x => x is AnonymousFunctionExpressionSyntax))
+            {
+                _gaps.Add("Unresolved event invocation: " + GetKey(use));
+                continue;
+            }
+            if (IsUnreachable(model, call, owner))
+                continue;
+            var site = call.Parent is ConditionalAccessExpressionSyntax conditional ? (SyntaxNode)conditional : call;
+            _edges.Add(new(GetKey(owner), GetLine(site), site.SpanStart, site.Span.End, key, $"{site} [possible subscription {GetKey(registration)}: {registration}]"));
+            pending.Enqueue(owner);
+        }
+    }
+
     private object Trace(Input input, Dictionary<string, SyntaxTree> sources, Dictionary<string, SyntaxTree> otherTrees)
     {
         var trees = sources.Values;
@@ -334,6 +388,8 @@ public sealed class Program
 
         var names = new Dictionary<string, List<SyntaxNode>>();
         var creations = new List<SyntaxNode>();
+        var types = new List<TypeDeclarationSyntax>();
+        var dispatch = new Lazy<Dispatch>(() => new Dispatch(types.Select(t => GetModel(t.SyntaxTree).GetDeclaredSymbol(t)).OfType<INamedTypeSymbol>()));
         foreach (var tree in trees)
         {
             input.Targets.TryGetValue(tree.FilePath, out var ranges);
@@ -354,6 +410,8 @@ public sealed class Program
                     }
                 }
 
+                if (node is TypeDeclarationSyntax declaration)
+                    types.Add(declaration);
                 if (node is BaseObjectCreationExpressionSyntax or ConstructorInitializerSyntax)
                     creations.Add(node);
                 if (node is not SimpleNameSyntax name)
@@ -392,21 +450,26 @@ public sealed class Program
             }
             if (symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute"))
                 _gaps.Add("Conditional call needs verification: " + key);
-            var name = constructor ? symbol.ContainingType.Name : property?.Name ?? symbol.Name;
+            var memberName = property?.Name ?? symbol.Name;
+            var name = constructor ? symbol.ContainingType.Name : memberName.Split('.').Last();
+            var explicitImplementation = memberName != name;
             if (symbol.IsStatic)
                 _qualifiedNames.Add(symbol.ContainingType.Name + "." + name);
-            else if (symbol.DeclaredAccessibility != Accessibility.Private)
+            else if (explicitImplementation || (symbol.DeclaredAccessibility != Accessibility.Private))
                 _names.Add(name);
             if (IsEntry(symbol, owners[target.SyntaxTree]))
                 _entries.Add(key);
-            _methods[key] = new(symbol.ToDisplayString(), target.SyntaxTree.FilePath, GetLine(target), target.ToString(), symbol.ContainingAssembly.Name);
-            if (target.ContainsDiagnostics || symbol.IsAbstract || symbol.IsVirtual || symbol.IsOverride || (symbol.ContainingType.TypeKind == TypeKind.Interface) || symbol.ContainingType.AllInterfaces.Any(i => i.GetMembers(name).Any(m => SymbolEqualityComparer.Default.Equals(symbol.ContainingType.FindImplementationForInterfaceMember(m), property ?? symbol))))
+            _methods[key] = new(symbol.ToDisplayString(), target.SyntaxTree.FilePath, GetLine(target), target.ToString(), symbol.ContainingAssembly.Name)
+            {
+                EmptyOverride = symbol.IsOverride && target is MethodDeclarationSyntax { Body.Statements.Count: 0, ExpressionBody: null }
+            };
+            if (target.ContainsDiagnostics || symbol.IsAbstract || (symbol.ContainingType.TypeKind == TypeKind.Interface))
                 _gaps.Add("Unresolved dispatch or syntax: " + key);
 
             foreach (var use in constructor ? creations : names.GetValueOrDefault(name, []))
             {
                 var model = GetModel(use.SyntaxTree);
-                if ((symbol.DeclaredAccessibility == Accessibility.Private) && ((owners[use.SyntaxTree] != owners[target.SyntaxTree]) || (model.IsAccessible(use.SpanStart, symbol) == false)))
+                if ((explicitImplementation == false) && (symbol.DeclaredAccessibility == Accessibility.Private) && ((owners[use.SyntaxTree] != owners[target.SyntaxTree]) || (model.IsAccessible(use.SpanStart, symbol) == false)))
                     continue;
                 if (use.Ancestors().OfType<InvocationExpressionSyntax>().Any(i => (i.Expression.ToString() == "nameof") && (model.GetOperation(i) is INameOfOperation)))
                     continue;
@@ -421,7 +484,7 @@ public sealed class Program
                 var invocation = expression.Parent as InvocationExpressionSyntax;
                 var call = invocation?.Expression == expression ? invocation : null;
                 SyntaxNode reference = (property != null) || (symbol is IPropertySymbol) ? use : (SyntaxNode?)call ?? use;
-                if (input.Units != null)
+                if (input.Units != null || symbol.IsStatic == false)
                 {
                     if (model.GetOperation(expression) switch
                     {
@@ -436,7 +499,10 @@ public sealed class Program
                     }
                 }
                 var info = model.GetSymbolInfo(reference);
-                if (SymbolEqualityComparer.Default.Equals(GetOriginal(info.Symbol), GetOriginal(property ?? symbol)) == false)
+                var matches = SymbolEqualityComparer.Default.Equals(GetOriginal(info.Symbol), GetOriginal(property ?? symbol));
+                if (info.Symbol is { IsStatic: false } referenced && (referenced.IsVirtual || referenced.IsAbstract || referenced.IsOverride || (referenced.ContainingType?.TypeKind == TypeKind.Interface)) && (symbol.IsStatic == false))
+                    matches = dispatch.Value.Reaches(referenced, symbol, model.GetOperation((SyntaxNode?)call ?? expression));
+                if (matches == false)
                 {
                     var ambiguous = false;
                     foreach (var candidate in info.CandidateSymbols)
@@ -467,7 +533,13 @@ public sealed class Program
                 var caller = use.Parent;
                 while ((caller != null) && (IsCallable(caller) == false))
                     caller = caller.Parent;
-                if ((caller == null) || ((reference == use) && (constructor == false) && (symbol is IMethodSymbol) && (property == null)) || use.Ancestors().TakeWhile(x => x != caller).Any(x => x is AnonymousFunctionExpressionSyntax))
+                if ((reference == use) && (symbol is IMethodSymbol) && (property == null) && (expression.Parent is AssignmentExpressionSyntax subscription) && (subscription.Right == expression) && (subscription.IsKind(SyntaxKind.AddAssignmentExpression) || subscription.IsKind(SyntaxKind.SubtractAssignmentExpression)) && (model.GetSymbolInfo(subscription.Left).Symbol is IEventSymbol signal) && (signal.DeclaringSyntaxReferences.SingleOrDefault()?.GetSyntax() is VariableDeclaratorSyntax))
+                {
+                    if (subscription.IsKind(SyntaxKind.AddAssignmentExpression))
+                        FollowSubscription(signal, subscription, key, names.GetValueOrDefault(signal.Name, []), GetModel, pendingMethods);
+                    continue;
+                }
+                if ((caller == null) || ((reference == use) && (constructor == false) && (symbol is IMethodSymbol) && (property == null)) || use.Ancestors().TakeWhile(x => x != caller).OfType<AnonymousFunctionExpressionSyntax>().Any(lambda => IsMaterializedSelector(model, lambda) == false))
                 {
                     _gaps.Add("Indirect reference: " + GetKey(use));
                     continue;
@@ -481,7 +553,7 @@ public sealed class Program
                     if (invoked.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute"))
                         _gaps.Add("Conditional argument needs verification: " + GetKey(outer));
                 }
-                _edges.Add(new(GetKey(caller), GetLine(reference), reference.SpanStart, reference.Span.End, key, reference.ToString()));
+                _edges.Add(dispatch.Value.Link(caller, reference, key, symbol, info.Symbol, model.GetOperation((SyntaxNode?)call ?? expression)));
                 pendingMethods.Enqueue(caller);
             }
         }
@@ -532,34 +604,43 @@ public sealed class Program
                     var method = (IMethodSymbol)GetOriginal(invoked)!;
                     if (IsUnreachable(model, site, caller))
                         continue;
-                    if ((method.MethodKind == MethodKind.DelegateInvoke) || method.IsAbstract || (method.ContainingType.TypeKind == TypeKind.Interface) || ((method.IsVirtual || method.IsOverride) && (operation is not IInvocationOperation { IsVirtual: false }) && (site is not MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax })))
+                    if (method.MethodKind == MethodKind.DelegateInvoke)
                     {
                         _gaps.Add("Indirect invocation: " + GetKey(site));
                         continue;
                     }
-                    if (assemblies.ContainsKey(method.ContainingAssembly.Name) == false)
+                    var implementations = Dispatch.IsPolymorphic(invoked, operation) ? dispatch.Value.Resolve(invoked, operation).Distinct<IMethodSymbol>(SymbolEqualityComparer.Default).ToArray() : [method];
+                    if (implementations.Length == 0)
+                        _gaps.Add("Unresolved virtual dispatch: " + GetKey(site));
+                    foreach (var implementation in implementations)
                     {
-                        boundaries.Add(new(key, GetLine(site), site.SpanStart, site.Span.End, method.ContainingAssembly.Name + "/" + method.ToDisplayString(), site.ToString()));
-                        continue;
+                        if ((calls.Count + boundaries.Count) >= 160)
+                            throw new InvalidOperationException("Callee edge limit reached.");
+                        method = implementation;
+                        if (assemblies.ContainsKey(method.ContainingAssembly.Name) == false)
+                        {
+                            boundaries.Add(new(key, GetLine(site), site.SpanStart, site.Span.End, method.ContainingAssembly.Name + "/" + method.ToDisplayString(), site.ToString()));
+                            continue;
+                        }
+                        method = method.PartialImplementationPart ?? method;
+                        if ((method.MethodKind == MethodKind.Constructor) && (method.IsImplicitlyDeclared || HasInstanceInitializer(method.ContainingType)))
+                        {
+                            _gaps.Add("Unresolved project initialization: " + GetKey(site));
+                            continue;
+                        }
+                        var target = method.DeclaringSyntaxReferences.SingleOrDefault()?.GetSyntax();
+                        if (target is ArrowExpressionClauseSyntax { Parent: PropertyDeclarationSyntax declaration })
+                            target = declaration;
+                        if ((target == null) || (IsCallable(target) == false) || method.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute"))
+                        {
+                            _gaps.Add("Unresolved project dispatch: " + GetKey(site));
+                            continue;
+                        }
+                        var destination = GetKey(target);
+                        _methods.TryAdd(destination, new(method.ToDisplayString(), target.SyntaxTree.FilePath, GetLine(target), target.ToString(), method.ContainingAssembly.Name));
+                        calls.Add(new(key, GetLine(site), site.SpanStart, site.Span.End, destination, site.ToString()));
+                        outgoingMethods.Enqueue(target);
                     }
-                    method = method.PartialImplementationPart ?? method;
-                    if ((method.MethodKind == MethodKind.Constructor) && (method.IsImplicitlyDeclared || HasInstanceInitializer(method.ContainingType)))
-                    {
-                        _gaps.Add("Unresolved project initialization: " + GetKey(site));
-                        continue;
-                    }
-                    var target = method.DeclaringSyntaxReferences.SingleOrDefault()?.GetSyntax();
-                    if (target is ArrowExpressionClauseSyntax { Parent: PropertyDeclarationSyntax declaration })
-                        target = declaration;
-                    if ((target == null) || (IsCallable(target) == false) || method.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute"))
-                    {
-                        _gaps.Add("Unresolved project dispatch: " + GetKey(site));
-                        continue;
-                    }
-                    var destination = GetKey(target);
-                    _methods.TryAdd(destination, new(method.ToDisplayString(), target.SyntaxTree.FilePath, GetLine(target), target.ToString(), method.ContainingAssembly.Name));
-                    calls.Add(new(key, GetLine(site), site.SpanStart, site.Span.End, destination, site.ToString()));
-                    outgoingMethods.Enqueue(target);
                 }
             }
         }

@@ -1,0 +1,222 @@
+'use strict'
+
+const assert = require('node:assert/strict')
+const {execFileSync} = require('node:child_process')
+const fs = require('node:fs')
+const path = require('node:path')
+const {after, before, test} = require('node:test')
+
+const project = path.resolve(__dirname, '../skills/oojjrs-guidelines/scripts/CallTrace/CallTrace.csproj')
+const trash = path.resolve('$Trash')
+let work
+
+function dotnet(args, input) {
+    return execFileSync('dotnet', args, {
+        cwd: work, windowsHide: true, timeout: 120000, encoding: 'utf8', input,
+        env: {
+            ...process.env, DOTNET_CLI_HOME: work, DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1',
+            DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 'true', DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
+        }
+    })
+}
+
+before(() => {
+    fs.mkdirSync(trash, {recursive: true})
+    work = fs.mkdtempSync(path.join(trash, 'call-trace-'))
+    dotnet(['build', project, '-c', 'Release', '--artifacts-path', work, '--disable-build-servers', '-p:NuGetAudit=false',
+        '-p:ImportDirectoryBuildProps=false', '-p:ImportDirectoryBuildTargets=false'])
+})
+
+after(() => {
+    if (work) fs.rmSync(work, {recursive: true, force: true})
+})
+
+function trace(source, changed) {
+    const file = 'Fixture.cs'
+    const lines = source.trim().split(/\r?\n/)
+    const line = text => {
+        const index = lines.findIndex(row => row.trim() === text)
+        assert.notEqual(index, -1, text)
+        assert.equal(lines.findLastIndex(row => row.trim() === text), index, text)
+        return index + 1
+    }
+    fs.writeFileSync(path.join(work, file), lines.join('\r\n'))
+    const Targets = {[file]: changed.map(text => [line(text), line(text)])}
+    const input = JSON.stringify({Files: [file], Targets, Units: null, HasImplicitUsings: false})
+    const {normal} = JSON.parse(dotnet(['bin/CallTrace/release/CallTrace.dll'], input))
+    const declaration = id => {
+        const method = normal.methods[id]
+        assert.equal(method.File, file)
+        return lines[method.Line - 1].trim()
+    }
+    assert.deepEqual(normal.targets.map(declaration).sort(), [...changed].sort())
+    const edges = normal.edges.map(edge => [declaration(edge.Caller), lines[edge.Line - 1].trim(), declaration(edge.Target)])
+    return {edges, entries: normal.entries.map(declaration), gaps: normal.gaps, line}
+}
+
+function checkGraph(source, changed, expected) {
+    const {edges, entries, gaps} = trace(source, changed)
+    assert.deepEqual(gaps, [])
+    assert.deepEqual(entries, ['static void Main()'])
+    assert.deepEqual(edges.sort(), expected.sort())
+}
+
+test('inherited caller reaches an abstract override without matching siblings or hidden methods', () => {
+    const read = 'public override int Read() => 1;'
+    const execute = 'public int Execute() => Read();'
+    checkGraph(`
+abstract class Source {
+    public abstract int Read();
+    public int Execute() => Read();
+}
+class Branch : Source {
+    public override int Read() => 1;
+}
+sealed class Sibling : Source {
+    public override int Read() => 2;
+}
+sealed class Hidden : Branch {
+    public new int Read() => 3;
+}
+sealed class Unrelated {
+    public int Read() => 4;
+}
+class Entry {
+    static void Main()
+    {
+        Source source = new Branch();
+        source.Execute();
+        new Sibling().Read();
+        new Hidden().Read();
+        new Unrelated().Read();
+    }
+}`, [read], [
+        ['static void Main()', 'source.Execute();', execute],
+        [execute, execute, read]
+    ])
+})
+
+test('a base call reaches the virtual body exactly once without re-entering the override', () => {
+    const parent = 'public virtual void Run() {}'
+    const child = 'public override void Run() => base.Run();'
+    checkGraph(`
+class Parent {
+    public virtual void Run() {}
+}
+sealed class Child : Parent {
+    public override void Run() => base.Run();
+}
+class Entry {
+    static void Main()
+    {
+        new Child().Run();
+    }
+}`, [parent, child], [
+        ['static void Main()', 'new Child().Run();', child],
+        [child, child, parent]
+    ])
+})
+
+test('explicit interface calls distinguish reads, writes and read-modify-write sites', () => {
+    const callback = 'void IListener.Notify() {}'
+    const get = 'get => count;'
+    const set = 'set => count = value;'
+    const caller = 'static void Send(IListener listener)'
+    checkGraph(`
+interface IListener {
+    void Notify();
+    int Count { get; set; }
+}
+sealed class Listener : IListener {
+    int count;
+    void IListener.Notify() {}
+    int IListener.Count {
+        get => count;
+        set => count = value;
+    }
+}
+class Entry {
+    static void Main()
+    {
+        Send(new Listener());
+    }
+    static void Send(IListener listener)
+    {
+        listener.Notify();
+        int saved = listener.Count;
+        listener.Count = saved;
+        listener.Count++;
+    }
+}`, [callback, get, set], [
+        ['static void Main()', 'Send(new Listener());', caller],
+        [caller, 'listener.Notify();', callback],
+        [caller, 'int saved = listener.Count;', get],
+        [caller, 'listener.Count = saved;', set],
+        [caller, 'listener.Count++;', get],
+        [caller, 'listener.Count++;', set]
+    ])
+})
+
+test('dynamic dispatch blocks tracing at the unresolved call site', () => {
+    const {edges, gaps, line} = trace(`
+class Listener {
+    public virtual void Notify() {}
+}
+class Entry {
+    static void Main()
+    {
+        dynamic listener = new Listener();
+        listener.Notify();
+    }
+}`, ['public virtual void Notify() {}'])
+    const site = 'Fixture.cs:' + line('listener.Notify();') + ':'
+    assert.ok(gaps.some(gap => gap.includes(site)), JSON.stringify(gaps))
+    assert.deepEqual(edges, [])
+})
+
+test('immediate enumeration and a possible event subscription retain the actual call sites', () => {
+    const source = `
+using System;
+using System.Linq;
+class View {
+    public View(int value) {}
+    static event Action Changed;
+    static void Observe() {}
+    static void Select() { Changed?.Invoke(); }
+    static void Main()
+    {
+        Changed += Observe;
+        var views = new[] { 1 }.Select(x => new View(x)).ToArray();
+        Select();
+        Changed -= Observe;
+    }
+}`
+    const ctor='public View(int value) {}'
+    const observer='static void Observe() {}'
+    const select='static void Select() { Changed?.Invoke(); }'
+    checkGraph(source,[ctor,observer],[
+        ['static void Main()', 'var views = new[] { 1 }.Select(x => new View(x)).ToArray();', ctor],
+        ['static void Main()', 'Select();', select],
+        [select, select, observer]
+    ])
+    const deferred=trace(source.replace('.ToArray()', ''),[ctor])
+    assert.ok(deferred.gaps.some(gap=>gap.startsWith('Indirect reference:')))
+})
+
+test('a call to a base contract reaches its concrete implementation across compilation units', () => {
+    const runtime=dotnet(['--list-runtimes']).split(/\r?\n/).map(r=>r.match(/^Microsoft\.NETCore\.App (10\.\S+) \[([^\]]+)\]/)).find(Boolean)
+    assert.ok(runtime)
+    const refs=['System.Private.CoreLib.dll','System.Runtime.dll'].map(name=>path.join(runtime[2],runtime[1],name))
+    fs.writeFileSync(path.join(work,'Core.cs'),'public abstract class Core { public abstract void Act(); public void Step() { Act(); } }')
+    fs.writeFileSync(path.join(work,'Game.cs'),'public sealed class Runner : Core {\r\n    public override void Act() {}\r\n    public void Go(Core value) { value.Act(); }\r\n}')
+    const input={Files:['Core.cs','Game.cs'],Targets:{'Game.cs':[[2,3]]},Units:[
+        {Name:'Shared',Files:['Core.cs'],References:refs,Dependencies:[],Defines:[]},
+        {Name:'Product',Files:['Game.cs'],References:refs,Dependencies:['Shared'],Defines:[]}
+    ]}
+    for(const graph of Object.values(JSON.parse(dotnet(['bin/CallTrace/release/CallTrace.dll'],JSON.stringify(input))))){
+        assert.deepEqual(graph.gaps,[])
+        const endpoints=e=>[graph.methods[e.Caller].Name,graph.methods[e.Target].Name]
+        assert.deepEqual(graph.calls.map(endpoints),[['Runner.Go(Core)','Runner.Act()']])
+        assert.ok(graph.edges.some(e=>endpoints(e).join(' ')==='Core.Step() Runner.Act()'))
+    }
+})
