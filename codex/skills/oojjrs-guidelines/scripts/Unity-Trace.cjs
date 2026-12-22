@@ -8,24 +8,78 @@ const owned=/^com\.oojjrs\.[\w.-]+$/
 const slash=s=>s.replaceAll('\\','/')
 
 function gitSources(root,entry){
-    const pkg=entry.version.match(/^https:\/\/github\.com\/oojjrs\/unity_([a-z][a-z0-9]*)\.git\?path=\/Packages\/src(?:#.*)?$/i)
-    if(!pkg)throw Error('Unsupported Git package source: '+entry.version)
+    const pkg=entry.version.match(/^https:\/\/github\.com\/oojjrs\/unity_([a-z][a-z0-9]*)\.git\?path=\/(Packages\/src|Assets)(?:#.*)?$/i)
+    if(!pkg||!/^[a-f0-9]{40}$/.test(entry.hash))throw Error('Unsupported Git package source: '+entry.version)
     const parent=process.env.STYLE_REVIEW_SOURCES||path.parse(root).root
     const repo=path.resolve(parent,'Unity'+pkg[1][0].toUpperCase()+pkg[1].slice(1))
-    const result=execFileSync('git',['--no-replace-objects','--no-lazy-fetch','-C',repo,'ls-tree','-rz',entry.hash+':Packages/src'],{encoding:'utf8',windowsHide:true,timeout:15000,maxBuffer:16777216})
+    const result=execFileSync('git',['--no-replace-objects','--no-lazy-fetch','-C',repo,'ls-tree','-rz',entry.hash+':'+pkg[2]],{encoding:'utf8',windowsHide:true,timeout:15000,maxBuffer:16777216})
     const expected=new Map()
     for(const line of result.split('\0')){
         const match=line.match(/^100(?:644|755) blob ([a-f0-9]{40})\t(.+\.(?:cs|asmdef|asmref|asmdef\.meta))$/i)
         if(match)expected.set(match[2],match[1])
     }
     if(!expected.size)throw Error('Missing Git package contents: '+entry.hash)
-    return expected
+    return {repo,index:expected}
 }
 function blob(bytes){
     return createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex')
 }
 
-function resolveUnity(root,assets,base,settings,read,track,projectSources,edits){
+function readBlobs(repo,index){
+    const files=[...index.keys()]
+    const data=execFileSync('git',['--no-replace-objects','--no-lazy-fetch','-C',repo,'cat-file','--batch'],{
+        input:files.map(f=>index.get(f)+'\n').join(''),windowsHide:true,timeout:20000,maxBuffer:64*1024*1024
+    })
+    let offset=0
+    const result=new Map()
+    for(const file of files){
+        const end=data.indexOf(10,offset)
+        const header=data.toString('ascii',offset,end).split(' ')
+        const bytes=data.subarray(end+1,end+1+Number(header[2]))
+        if(header[1]!=='blob'||header[0]!==index.get(file)||blob(bytes)!==header[0])throw Error('Invalid locked source '+file)
+        result.set(file,bytes)
+        offset=end+bytes.length+2
+    }
+    return result
+}
+
+function pinnedSources(root,folder,settings,projectSources,read,locked,direct){
+    if(!folder||path.isAbsolute(folder)||folder.split('/').includes('..'))throw Error('Invalid source cache')
+    const versions={}
+    const files=[...projectSources]
+    const names=Object.keys(locked).filter(n=>owned.test(n)).sort()
+    if(Object.keys(direct).some(n=>owned.test(n)&&!names.includes(n)))throw Error('Incomplete lock for owned packages')
+    for(const name of names){
+        const entry=locked[name]
+        if(entry.source!=='git'||(entry.depth===0&&direct[name]!==entry.version))throw Error('Cannot verify locked source '+name)
+        const {repo,index}=gitSources(root,entry)
+        if(path.basename(repo).toLowerCase()!=='unity'+name.slice('com.oojjrs.'.length).toLowerCase())throw Error('Package repository mismatch: '+name)
+        const sources=readBlobs(repo,index)
+        const prefix=local(folder,name+'@'+entry.hash.slice(0,12))
+        versions[name]={revision:entry.hash,folder:prefix}
+        for(const [file,bytes] of sources){
+            if(!/\.cs$/i.test(file))continue
+            if(file.split('/').some(s=>!s||s==='.'||s==='..'||/[\\:]/.test(s)))throw Error('Invalid locked source path')
+            const relative=local(prefix,file)
+            const full=path.resolve(root,relative)
+            if(!full.startsWith(path.resolve(root,folder)+path.sep))throw Error('Invalid source cache')
+            if(!fs.existsSync(full)){
+                let parent=root
+                for(const part of relative.split('/').slice(0,-1)){
+                    parent=path.join(parent,part)
+                    if(!fs.existsSync(parent))fs.mkdirSync(parent)
+                    if(fs.realpathSync(parent)!==parent)throw Error('Linked source cache')
+                }
+                fs.writeFileSync(full,bytes,{flag:'wx'})
+            }
+            if(!read(relative,true).equals(bytes))throw Error('Changed locked source '+relative)
+            files.push(relative)
+        }
+    }
+    return {units:[{Name:settings.name,Files:files}],context:{sourceOnly:true,versions}}
+}
+
+function resolveUnity(root,assets,base,settings,read,track,projectSources,edits,cache){
     const project=path.posix.dirname(assets)
     const projectRoot=path.resolve(root,project)
     const editorRoot=path.resolve(base,'Data')
@@ -41,6 +95,8 @@ function resolveUnity(root,assets,base,settings,read,track,projectSources,edits)
     const locked=exists(lockFile)?JSON.parse(readOnce(lockFile)).dependencies:{}
     const manifestFile=inProject('Packages/manifest.json')
     const direct=exists(manifestFile)?JSON.parse(readOnce(manifestFile)).dependencies:{}
+    if(projectSources&&!exists(artifacts)&&!exists(inProject('Library/PackageManager/projectResolution.json')))
+        return pinnedSources(root,cache,settings,projectSources,read,locked,direct)
     const packages=new Map(),owners=new Map(),folders=new Map(),members=new Map()
     const definitions=new Map(),guids=new Map()
     function ownDefinition(def,file){
@@ -76,7 +132,7 @@ function resolveUnity(root,assets,base,settings,read,track,projectSources,edits)
         }else if(entry.source==='registry'){
             if(entry.version!==manifest.version)throw Error('Registry package mismatch: '+name)
         }else if(!['embedded','local'].includes(entry.source))throw Error('Unsupported package source: '+name)
-        const expected=entry.source==='git'?gitSources(root,entry):null
+        const expected=entry.source==='git'?gitSources(root,entry).index:null
         const sources=[]
         for(const file of fs.readdirSync(path.join(projectRoot,relative),{recursive:true})){
             if(!/\.(cs|asmdef|asmref|asmdef\.meta)$/i.test(file))continue

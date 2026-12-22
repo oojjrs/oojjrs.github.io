@@ -11,9 +11,9 @@ const source=path.join(tool,'Program.cs')
 const project=path.join(tool,'CallTrace.csproj')
 const {resolveUnity}=require('./Unity-Trace.cjs')
 const sources=require('./Review-Sources.cjs')
-const version=digest([__filename,require.resolve('./Review-Code.cjs'),require.resolve('./Review-Sources.cjs'),require.resolve('./Review-Lookup.cjs'),require.resolve('./Unity-Trace.cjs'),source,path.join(tool,'Dispatch.cs'),path.join(tool,'ReviewFacts.cs'),project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
+const version=digest([__filename,require.resolve('./Review-Code.cjs'),require.resolve('./Review-Sources.cjs'),require.resolve('./Review-Lookup.cjs'),require.resolve('./Unity-Trace.cjs'),source,path.join(tool,'Dispatch.cs'),path.join(tool,'ReviewFacts.cs'),path.join(tool,'Consumers.cs'),project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
 
-function inventory(root,changed){
+function inventory(root,changed,cache){
     const temporary=path.resolve(root,'$Trash')
     const repo=spawnSync('git',['--no-optional-locks','-C',root,'rev-parse','--show-toplevel'],options)
     if(repo.status===0)root=fs.realpathSync(repo.stdout.trim())
@@ -96,7 +96,7 @@ function inventory(root,changed){
         const editor=metadata.match(/^m_EditorVersion:\s*([\w.]+)\s*$/m)?.[1]
         if(!editor)throw Error('Cannot identify Unity editor')
         base=process.env.UNITY_EDITOR_PATH?path.dirname(process.env.UNITY_EDITOR_PATH):path.join(path.parse(root).root,'Unity Hub','Editor',editor,'Editor')
-        if(path.basename(path.dirname(base))!==editor)throw Error('Unity version mismatch: '+editor)
+        if(path.basename(path.dirname(base))!==editor&&fs.existsSync(path.resolve(root,assets,'../Library/Bee/artifacts')))throw Error('Unity version mismatch: '+editor)
     }
     function collect(dir,linked){
         const entries=fs.readdirSync(path.join(root,dir),{withFileTypes:true})
@@ -130,7 +130,7 @@ function inventory(root,changed){
             if(!files.has(file))files.set(file,digest(fs.readFileSync(file)))
         }
         const projectSources=packageTarget?null:[...files.keys()].filter(f=>/\.cs$/i.test(f))
-        unity=resolveUnity(root,assets,base,settings,read,track,projectSources,new Set(names))
+        unity=resolveUnity(root,assets,base,settings,read,track,projectSources,new Set(names),path.relative(root,cache).replaceAll('\\','/'))
     }
     return {root,files,unity,implicitUsings,signature:digest(JSON.stringify([root,unity?.context,...files]))}
 }
@@ -217,11 +217,24 @@ function analyze(home,snapshot,targets){
     const output=fs.mkdtempSync(path.join(builds,'build-'))
     const env={...process.env,DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE:'true',DOTNET_CLI_HOME:builds,DOTNET_CLI_TELEMETRY_OPTOUT:'1',DOTNET_NOLOGO:'1',DOTNET_GENERATE_ASPNET_CERTIFICATE:'false'}
     try{
-        execFileSync('dotnet',['build',project,'-c','Release','--artifacts-path',output,'--nologo','-p:NuGetAudit=false','-p:ImportDirectoryBuildProps=false','-p:ImportDirectoryBuildTargets=false'],{...options,env,cwd:tool})
+        execFileSync('dotnet',['build',project,'-c','Release','--disable-build-servers','--artifacts-path',output,'--nologo','-p:NuGetAudit=false','-p:ImportDirectoryBuildProps=false','-p:ImportDirectoryBuildTargets=false'],{...options,env,cwd:tool})
         const Files=[...snapshot.files.keys()].filter(f=>/\.cs$/i.test(f))
-        const input=JSON.stringify({Files,Targets:targets,Units:snapshot.unity?.units,HasImplicitUsings:snapshot.implicitUsings})
+        const SourceOnly=!!snapshot.unity?.context.sourceOnly
+        const input=JSON.stringify({Files,Targets:targets,Units:SourceOnly?null:snapshot.unity?.units,HasImplicitUsings:snapshot.implicitUsings,SourceOnly})
         const variants=JSON.parse(execFileSync('dotnet',[path.join(output,'bin','CallTrace','release','CallTrace.dll')],{...options,env,cwd:snapshot.root,input}))
-        const graph=proofGraph(variants)
+        const builds=Object.values(variants).filter(Boolean)
+        const gaps=builds.flatMap(build=>build.gaps||[])
+        const incomplete=SourceOnly?'Unity compiler response unavailable. Source candidates only.':
+            gaps.length&&builds.some(build=>build.collections.length)?gaps.slice(0,5).join(', '):null
+        const graph=incomplete?{methods:{},sites:[],paths:[],incomplete,collections:[]} : proofGraph(variants)
+        if(incomplete){
+            const changes=new Map()
+            for(const build of builds)for(const change of build.collections)changes.set(JSON.stringify(change),change)
+            graph.collections=[...changes.values()]
+        }
+        graph.consumers=variants.normal.consumers
+        if(variants.unity&&JSON.stringify(variants.unity.consumers)!==JSON.stringify(graph.consumers))
+            graph.editorConsumers=variants.unity.consumers
         if(snapshot.unity)graph.unity=snapshot.unity.context
         return graph
     }finally{fs.rmSync(output,{recursive:true,force:true})}
@@ -235,7 +248,7 @@ function prepare(home,root,tmp,data,previous){
     }
     const changed=[...edits.keys()]
     if(!changed.length)return
-    const snapshot=inventory(root,changed.map(f=>path.resolve(root,f)))
+    const snapshot=inventory(root,changed.map(f=>path.resolve(root,f)),path.join(path.dirname(tmp),'locked'))
     const targets={}
     for(const file of changed){
         const name=path.relative(snapshot.root,path.resolve(root,file)).replaceAll('\\','/')
@@ -266,7 +279,7 @@ function prepare(home,root,tmp,data,previous){
         }
     }finally{db.close()}
     const graph=analyze(home,snapshot,targets)
-    if(snapshot.signature!==inventory(root,changed.map(f=>path.resolve(root,f))).signature)throw Error('Sources changed during trace')
+    if(snapshot.signature!==inventory(root,changed.map(f=>path.resolve(root,f)),path.join(path.dirname(tmp),'locked')).signature)throw Error('Sources changed during trace')
     return attach({key,fingerprint:snapshot.signature,evidence:graph})
 }
 function required(trace){
@@ -291,7 +304,7 @@ function remember(home,trace,verdict){
     const {evidence,...identity}=trace
     const guarantees=Object.entries(required(trace)).map(([id,target])=>({...target,reason:verdict.resolutions[id].reason}))
     const sourceFiles=[...new Set(Object.values(evidence.methods).map(m=>m.File))]
-    const record={...identity,guarantees,sourceFiles,collections:evidence.collections,sites:evidence.sites,paths:evidence.paths,source:verdict.source,unity:evidence.unity}
+    const record={...identity,guarantees,sourceFiles,collections:evidence.collections,consumers:evidence.consumers,editorConsumers:evidence.editorConsumers,sites:evidence.sites,paths:evidence.paths,source:verdict.source,unity:evidence.unity}
     const db=database(home)
     try{db.prepare('insert or replace into approved values(?,?)').run(trace.key,JSON.stringify(record))}
     finally{db.close()}

@@ -275,6 +275,79 @@ class State {
     assert.deepEqual(graph.collections.map(c=>[c.Owner,c.Operation]),[['State.cache','assign'],['State.items','clear and refill']])
 })
 
+test('outgoing consumers follow forwarding, enumeration, indexed storage and reuse across files', () => {
+    const files=['Owner.cs','Consumer.cs']
+    fs.writeFileSync(path.join(work,files[0]),`using System.Collections.Generic;
+class Owner {
+    static List<object> storage;
+    public static IEnumerable<object> Items => storage;
+    public static void Replace(List<object> input) { storage = input; }
+    static void Main() { Replace(new List<object>()); Consumer.Show(Items); }
+}`)
+    fs.writeFileSync(path.join(work,files[1]),`using System.Collections.Generic;
+using System.Linq;
+class Consumer {
+    static Dictionary<object,object> retained = new();
+    static List<object> added = new();
+    public static void Show(IEnumerable<object> values) { Show(values, true); }
+    static void Show(IEnumerable<object> values, bool use) {
+        added.AddRange(values.Except(retained.Keys));
+        foreach (var value in added) Save(value);
+    }
+    static void Save(object item) { retained[item] = item; }
+}
+class Unrelated {
+    static object storage;
+    static object Items => storage;
+}`)
+    const input={Files:files,Targets:{'Owner.cs':[[5,5]]},Units:null,HasImplicitUsings:false}
+    for(const SourceOnly of [false,true]){
+        const {normal}=JSON.parse(dotnet(['bin/CallTrace/release/CallTrace.dll'],JSON.stringify({...input,SourceOnly})))
+        const {links,truncated}=normal.consumers
+        assert.equal(truncated,false)
+        const route=(line,action,from,to)=>assert.ok(links.some(l=>l.Line===line&&l.Action===action&&l.From.includes(from)&&l.To?.includes(to)),JSON.stringify(links))
+        route(4,'return','Owner.storage','Owner.Items')
+        route(6,'pass','Owner.Items','Consumer.Show')
+        route(6,'pass','Consumer.Show','bool)/values')
+        route(8,'store via AddRange','/values','Consumer.added')
+        route(9,'enumerate','Consumer.added','/value')
+        route(9,'pass','/value','Consumer.Save')
+        route(11,'indexed store','/item','Consumer.retained')
+        route(8,'store via AddRange','Consumer.retained','Consumer.added')
+        assert.ok(!JSON.stringify(links).includes('Unrelated'))
+        assert.ok(links.some(l=>l.File==='Consumer.cs'&&l.Line===8&&l.Candidate))
+    }
+})
+
+test('a compiled consumer passes a returned collection into a separate retaining assembly', () => {
+    const runtime=dotnet(['--list-runtimes']).split(/\r?\n/).map(r=>r.match(/^Microsoft\.NETCore\.App (10\.\S+) \[([^\]]+)\]/)).find(Boolean)
+    assert.ok(runtime)
+    const refs=['System.Private.CoreLib.dll','System.Runtime.dll','System.Collections.dll'].map(name=>path.join(runtime[2],runtime[1],name))
+    const files=['Binding.cs','Producer.cs']
+    fs.writeFileSync(path.join(work,files[0]),`using System.Collections.Generic;
+public class Binding {
+    static List<object> rows = new();
+    public static void Bind(IEnumerable<object> entries) { rows.AddRange(entries); }
+}`)
+    fs.writeFileSync(path.join(work,files[1]),`using System.Collections.Generic;
+public class Producer {
+    static List<object> data;
+    static IEnumerable<object> Exposed => data;
+    static void Init(List<object> values) { data = values; }
+    void Render() { Binding.Bind(Exposed); }
+}`)
+    const input={Files:files,Targets:{'Producer.cs':[[5,5]]},Units:[
+        {Name:'Binding',Files:['Binding.cs'],References:refs,Dependencies:[],Defines:[]},
+        {Name:'App',Files:['Producer.cs'],References:refs,Dependencies:['Binding'],Defines:[]}
+    ]}
+    for(const graph of Object.values(JSON.parse(dotnet(['bin/CallTrace/release/CallTrace.dll'],JSON.stringify(input))))){
+        assert.deepEqual(graph.gaps,[])
+        const {links}=graph.consumers
+        assert.ok(links.some(l=>l.File==='Producer.cs'&&l.To?.includes('Binding.Bind')&&!l.Candidate),JSON.stringify(links))
+        assert.ok(links.some(l=>l.File==='Binding.cs'&&l.To==='Binding.rows'),JSON.stringify(links))
+    }
+})
+
 test('both compilation variants follow a synchronous predicate into its project helper', () => {
     const runtime=dotnet(['--list-runtimes']).split(/\r?\n/).map(r=>r.match(/^Microsoft\.NETCore\.App (10\.\S+) \[([^\]]+)\]/)).find(Boolean)
     assert.ok(runtime)

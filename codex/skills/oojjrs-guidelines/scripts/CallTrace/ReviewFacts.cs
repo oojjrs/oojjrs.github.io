@@ -8,7 +8,7 @@ public sealed partial class Program
 {
     private sealed record CollectionChange(string File, int Line, string Owner, string Type, string Operation);
 
-    private static IEnumerable<CollectionChange> CollectionChanges(SemanticModel model, SyntaxNode method)
+    private static IEnumerable<CollectionChange> CollectionChanges(SemanticModel model, SyntaxNode method, HashSet<ISymbol> storage)
     {
         if (method is ConstructorDeclarationSyntax)
             yield break;
@@ -58,6 +58,7 @@ public sealed partial class Program
             if ((type is not IArrayTypeSymbol) && (type.OriginalDefinition.SpecialType != SpecialType.System_Collections_Generic_IEnumerable_T) && (type.AllInterfaces.Any(i => i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T) == false))
                 continue;
 
+            storage.Add(member.OriginalDefinition);
             yield return new(site.SyntaxTree.FilePath, GetLine(site), member.ToDisplayString(), type.ToDisplayString(), operation);
         }
     }

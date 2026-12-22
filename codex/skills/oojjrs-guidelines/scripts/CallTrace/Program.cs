@@ -18,7 +18,7 @@ public sealed partial class Program
         public int[]? Receivers { get; init; }
     }
 
-    private sealed record Input(string[] Files, Dictionary<string, int[][]> Targets, Unit[]? Units, bool HasImplicitUsings);
+    private sealed record Input(string[] Files, Dictionary<string, int[][]> Targets, Unit[]? Units, bool HasImplicitUsings, bool SourceOnly);
 
     private sealed record Method(string Name, string File, int Line, string Body, string Assembly)
     {
@@ -376,6 +376,7 @@ public sealed partial class Program
         }
 
         var collections = new HashSet<CollectionChange>();
+        var storage = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         var names = new Dictionary<string, List<SyntaxNode>>();
         var creations = new List<SyntaxNode>();
         var types = new List<TypeDeclarationSyntax>();
@@ -390,7 +391,7 @@ public sealed partial class Program
                     if (IsCallable(node))
                     {
                         _targets.Add(GetKey(node));
-                        collections.UnionWith(CollectionChanges(GetModel(tree), node));
+                        collections.UnionWith(CollectionChanges(GetModel(tree), node, storage));
                         pendingMethods.Enqueue(node);
                         if (input.Units != null)
                             outgoingMethods.Enqueue(node);
@@ -412,6 +413,10 @@ public sealed partial class Program
                 uses.Add(node);
             }
         }
+
+        var consumers = TraceConsumers(storage, names, GetModel);
+        if (input.SourceOnly)
+            return new { collections, consumers };
 
         while (pendingMethods.TryDequeue(out var target))
         {
@@ -643,6 +648,6 @@ public sealed partial class Program
             if (tree.GetRoot().ContainsDirectives)
                 CheckInactive(tree, otherTrees[tree.FilePath], input);
         }
-        return new { collections, calls, boundaries, targets = _targets, methods = _methods, edges = _edges, entries = _entries, gaps = _gaps };
+        return new { collections, consumers, calls, boundaries, targets = _targets, methods = _methods, edges = _edges, entries = _entries, gaps = _gaps };
     }
 }
