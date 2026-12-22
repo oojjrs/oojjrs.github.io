@@ -344,7 +344,7 @@ function Install-StyleReview {
     $missing = @()
     if (Test-Path -LiteralPath $release) {
         Assert-NoReparsePointsInTree $release
-        $required = @('review.cjs','guidance.cjs','file.cjs','knowledge.cjs','decisions.sqlite','catalog.sqlite','evidence.sqlite','$Trash/build/bin/Scan/release/Scan.dll')
+        $required = @('review.cjs','guidance.cjs','file.cjs','knowledge.cjs','similar.cjs','example-index.cjs','syntax/examples.gz','decisions.sqlite','catalog.sqlite','evidence.sqlite','$Trash/build/bin/Scan/release/Scan.dll')
         $missing = @($required | Where-Object { -not [IO.File]::Exists((Join-Path $release "StyleReview/$_")) })
         if (-not $missing.Count) {
             Write-Verbose "StyleReview $revision already installed."
@@ -391,6 +391,8 @@ function Install-StyleReview {
         if ($LASTEXITCODE -ne 0) { throw 'StyleReview requires the .NET 10 SDK.' }
         & $node --no-warnings (Join-Path $runtime 'review.cjs') guide all | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'StyleReview guideline verification failed.' }
+        & $node --no-warnings (Join-Path $runtime 'similar.cjs') verify (Join-Path $source 'db-parts/manifest.json') | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'StyleReview reference verification failed.' }
         if ($missing.Count) {
             foreach ($file in (Get-ChildItem -LiteralPath $bundle -File -Recurse -Force)) {
                 $target = Join-Path $release $file.FullName.Substring($bundle.Length + 1)
