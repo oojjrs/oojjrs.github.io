@@ -10,7 +10,8 @@ const tool=path.join(__dirname,'CallTrace')
 const source=path.join(tool,'Program.cs')
 const project=path.join(tool,'CallTrace.csproj')
 const {resolveUnity}=require('./Unity-Trace.cjs')
-const version=digest([__filename,require.resolve('./Review-Code.cjs'),require.resolve('./Unity-Trace.cjs'),source,path.join(tool,'Dispatch.cs'),project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
+const sources=require('./Review-Sources.cjs')
+const version=digest([__filename,require.resolve('./Review-Code.cjs'),require.resolve('./Review-Sources.cjs'),require.resolve('./Unity-Trace.cjs'),source,path.join(tool,'Dispatch.cs'),project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
 
 function inventory(root,changed){
     const temporary=path.resolve(root,'$Trash')
@@ -238,21 +239,28 @@ function prepare(home,root,tmp,data,previous){
         targets[name]=edits.get(file)
     }
     const key=digest(JSON.stringify([version,snapshot.root,targets,Object.keys(targets).map(f=>snapshot.files.get(f)),data.guide.scope]))
+    function attach(trace){
+        if(process.platform==='win32'){
+            const files=trace.sourceFiles||[...new Set(Object.values(trace.evidence.methods).map(m=>m.File))]
+            data.sources=sources.context(snapshot,files,targets)
+        }
+        return trace
+    }
     if(previous){
         if(key!==previous.key||snapshot.signature!==previous.fingerprint)throw Error('Caller evidence changed. Review again.')
-        return previous
+        return attach(previous)
     }
     const db=database(home)
     try{
         const row=db.prepare('select record from approved where key=?').get(key)
         if(row){
             const cached=JSON.parse(row.record)
-            if(cached.key===key&&cached.fingerprint===snapshot.signature)return cached
+            if(cached.key===key&&cached.fingerprint===snapshot.signature)return attach(cached)
         }
     }finally{db.close()}
     const graph=analyze(home,snapshot,targets)
     if(snapshot.signature!==inventory(root,changed.map(f=>path.resolve(root,f))).signature)throw Error('Sources changed during trace')
-    return {key,fingerprint:snapshot.signature,evidence:graph}
+    return attach({key,fingerprint:snapshot.signature,evidence:graph})
 }
 function required(trace){
     const graph=trace?.evidence
@@ -275,7 +283,8 @@ function remember(home,trace,verdict){
     if(!trace?.evidence)return
     const {evidence,...identity}=trace
     const guarantees=Object.entries(required(trace)).map(([id,target])=>({...target,reason:verdict.resolutions[id].reason}))
-    const record={...identity,guarantees,sites:evidence.sites,paths:evidence.paths,source:verdict.source,unity:evidence.unity}
+    const sourceFiles=[...new Set(Object.values(evidence.methods).map(m=>m.File))]
+    const record={...identity,guarantees,sourceFiles,sites:evidence.sites,paths:evidence.paths,source:verdict.source,unity:evidence.unity}
     const db=database(home)
     try{db.prepare('insert or replace into approved values(?,?)').run(trace.key,JSON.stringify(record))}
     finally{db.close()}
