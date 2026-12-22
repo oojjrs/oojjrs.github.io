@@ -4,7 +4,8 @@ const {test}=require('node:test')
 const {createHash}=require('node:crypto')
 const fs=require('node:fs')
 const path=require('node:path')
-const {context,options}=require('../skills/oojjrs-guidelines/scripts/Review-Sources.cjs')
+const {context,options,manifest,outline}=require('../skills/oojjrs-guidelines/scripts/Review-Sources.cjs')
+const {lookupSource,audit,missing}=require('../skills/oojjrs-guidelines/scripts/Review-Lookup.cjs')
 
 function setup(t){
     const trash=path.resolve('$Trash')
@@ -62,4 +63,54 @@ test('the supplemental byte limit marks omissions without truncating or skipping
     assert.equal(result[1].source.length,32766)
     assert.deepEqual(result[2],{file:'Unicode.cs',partial:true})
     assert.deepEqual(result[3],{file:'Small.cs',source:'xy'})
+})
+
+test('on-demand reads reach checks beyond the initial budget and stay inside the compiled source set',t=>{
+    const snapshot=setup(t)
+    const file='Large [1].cs'
+    snapshot.put(file,'a'.repeat(33000)+'\r\ntry { Work(); }\r\ncatch { return; }')
+    snapshot.put('Uncompiled.cs','Work()')
+    snapshot.put('Data.txt','Work()')
+    snapshot.unity={units:[{Files:[file]}]}
+    const scope=manifest(snapshot)
+    const reviewed={root:scope.root,files:new Map(scope.files)}
+    assert.deepEqual(JSON.parse(lookupSource(reviewed,'find_source',{query:'Work()'})),{matches:[{file,line:2}]})
+    const read=file=>lookupSource(reviewed,'read_source',{file,startLine:2,endLine:3})
+    assert.equal(read(file),'2 try { Work(); }\n3 catch { return; }\n')
+    for(const name of ['Uncompiled.cs','Data.txt','../'+file,path.resolve(snapshot.root,file)])
+        assert.throws(()=>read(name),/Unknown trace source/)
+    fs.writeFileSync(path.join(snapshot.root,file),'changed')
+    assert.throws(()=>read(file),/Trace source changed/)
+    assert.throws(()=>lookupSource(reviewed,'find_source',{query:'changed'}),/Trace source changed/)
+})
+
+test('search and source pages continue without skipping lines',t=>{
+    const snapshot=setup(t)
+    const file='Caller.cs'
+    snapshot.put(file,'가\n'.repeat(161))
+    const page=JSON.parse(lookupSource(snapshot,'find_source',{query:'가'}))
+    assert.equal(page.nextOffset,40)
+    const next=JSON.parse(lookupSource(snapshot,'find_source',{query:'가',offset:page.nextOffset}))
+    assert.equal(next.matches[0].line,41)
+    const read=startLine=>lookupSource(snapshot,'read_source',{file,startLine,endLine:161})
+    assert.match(read(1),/160 가\n$/)
+    assert.equal(read(161),'161 가\n')
+    assert.throws(()=>read(0),/Invalid line range/)
+    assert.throws(()=>read(162),/Invalid line range/)
+})
+
+test('only completed reads covering the actual omitted call sites can verify a new trace',()=>{
+    const file='Caller.cs'
+    const graph={methods:{a:{File:file,Line:10,Body:'try {\r\n    Run();\r\n} catch {}'}},sites:[{Caller:'a',Line:11}]}
+    outline(graph,[{file,partial:true}])
+    assert.deepEqual(graph.methods.a,{File:file,Line:10,EndLine:12})
+    const item={type:'mcp_tool_call',id:'one',server:'review_support',tool:'read_source',arguments:{file,startLine:10,endLine:12}}
+    const start={type:'item.started',item}
+    const complete=value=>({type:'item.completed',item:{...item,status:'completed',result:{content:[{type:'text',text:value}]}}})
+    assert.throws(()=>audit([start]),/Incomplete/)
+    assert.throws(()=>audit([{type:'item.completed',item:{...item,server:'other'}}]),/Unexpected/)
+    assert.deepEqual(missing(graph,[]),['Caller.cs#11'])
+    assert.deepEqual(missing(graph,audit([start,complete('10 try {\n')])),['Caller.cs#11'])
+    assert.deepEqual(missing(graph,audit([start,complete('10 try {\n11     Run();\n12 } catch {}\n')])),[])
+    assert.deepEqual(missing(undefined,[]),[])
 })

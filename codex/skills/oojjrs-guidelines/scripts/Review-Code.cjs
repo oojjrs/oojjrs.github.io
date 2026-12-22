@@ -1,6 +1,7 @@
 'use strict'
 const fs=require('node:fs')
 const traceCalls=require('./Trace-Calls.cjs')
+const lookup=require('./Review-Lookup.cjs')
 const sourcePolicy=require('./Review-Sources.cjs').options(process.platform)
 const path=require('node:path')
 const {createHash,randomUUID}=require('node:crypto')
@@ -137,7 +138,7 @@ function review(job,data,round){
     const cli=process.env.CODEX_APP_RUNTIME_CLI_PATH||'codex'
     const env={...process.env,STYLE_REVIEW_ACTIVE:'1'}
     if(process.platform==='win32')delete env.CODEX_WINDOWS_REGISTERED_CORE
-    const flags=['-a','never',...sourcePolicy.flags,'-c','default_permissions=":read-only"','exec','-s','read-only','review','--skip-git-repo-check','--ephemeral','--json','-']
+    const flags=['-a','never',...sourcePolicy.flags,...lookup.flags(request,data.lookup),'-c','default_permissions=":read-only"','exec','-s','read-only','review','--skip-git-repo-check','--ephemeral','--json','-']
     const result=spawnSync(cli,flags,{input:instructions,cwd:root,windowsHide:true,encoding:'utf8',maxBuffer:64*1024*1024,timeout:900000,env})
     ensure(!result.error&&result.status===0,result.error?.message||'Codex review failed: '+result.stderr.trim().slice(-800))
     const events=result.stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line))
@@ -157,11 +158,12 @@ function review(job,data,round){
     const answer=messages[0].item.text.trim()
     const shell=commands.map(c=>({status:c.status,exit:c.exit_code}))
     const response={thread,answer,hash:data.hash,shell}
+    if(process.platform==='win32')response.lookups=lookup.audit(events)
     save(path.join(dir,round+'.response.json'),response)
-    return verdict(response,round)
+    return verdict(response,round,data)
 }
 const statusOf=r=>r.decision==='pass'?'passed':r.decision
-function verdict({thread,answer,hash},round){
+function verdict({thread,answer,hash,lookups},round,data){
     ensure(text(thread)&&text(answer)&&text(hash),'Missing Codex response')
     const [line,...comments]=answer.split(/\r?\n/)
     let r
@@ -173,6 +175,13 @@ function verdict({thread,answer,hash},round){
     const findings=[...new Set([...native,...r.blockers])]
     if(r.decision==='pass'&&findings.length)r.decision=r.blockers.length?'blocked':'changes'
     ensure(!Object.hasOwn(r,'findings')&&r.decision===(r.blockers.length?'blocked':native.length?'changes':'pass'),'Inconsistent Codex decision')
+    if(data.lookup&&r.decision==='pass'){
+        const missing=lookup.missing(data.trace.evidence,lookups)
+        if(missing.length){
+            findings.push('호출부 원문 확인 누락 '+missing.join(', '))
+            r.decision='blocked'
+        }
+    }
     return {round,hash,source:thread,reviewer:'codex exec review',decision:r.decision,evidence:r.evidence,findings,resolutions:r.resolutions}
 }
 function check(job){
@@ -265,8 +274,8 @@ function execute(start){
     }
     ensure(text(job.requirements)&&job.last?.round===job.round&&job.last?.hash===job.hash&&['passed','changes','blocked'].includes(job.status),'Review required')
     const response=read(path.join(dir,job.round+'.response.json'))
-    const confirmed=verdict(response,job.round)
     const request=read(path.join(dir,job.round+'.json'))
+    const confirmed=verdict(response,job.round,request)
     const saved=read(path.join(dir,job.round+'.verdict.json'))
     ensure(request.round===job.round&&request.hash===job.hash&&confirmed.hash===job.hash&&statusOf(confirmed)===job.status,'Mismatched review state')
     ensure([saved,job.last].every(r=>JSON.stringify(confirmed)===JSON.stringify(r)),'Mismatched review result')

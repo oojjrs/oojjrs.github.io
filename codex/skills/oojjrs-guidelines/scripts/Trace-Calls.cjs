@@ -11,7 +11,7 @@ const source=path.join(tool,'Program.cs')
 const project=path.join(tool,'CallTrace.csproj')
 const {resolveUnity}=require('./Unity-Trace.cjs')
 const sources=require('./Review-Sources.cjs')
-const version=digest([__filename,require.resolve('./Review-Code.cjs'),require.resolve('./Review-Sources.cjs'),require.resolve('./Unity-Trace.cjs'),source,path.join(tool,'Dispatch.cs'),project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
+const version=digest([__filename,require.resolve('./Review-Code.cjs'),require.resolve('./Review-Sources.cjs'),require.resolve('./Review-Lookup.cjs'),require.resolve('./Unity-Trace.cjs'),source,path.join(tool,'Dispatch.cs'),project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
 
 function inventory(root,changed){
     const temporary=path.resolve(root,'$Trash')
@@ -218,7 +218,6 @@ function analyze(home,snapshot,targets){
         const variants=JSON.parse(execFileSync('dotnet',[path.join(output,'bin','CallTrace','release','CallTrace.dll')],{...options,env,cwd:snapshot.root,input}))
         const graph=proofGraph(variants)
         if(snapshot.unity)graph.unity=snapshot.unity.context
-        if(JSON.stringify(graph).length>140000)throw Error('Caller trace too large. Narrow the change.')
         return graph
     }finally{fs.rmSync(output,{recursive:true,force:true})}
 }
@@ -243,7 +242,10 @@ function prepare(home,root,tmp,data,previous){
         if(process.platform==='win32'){
             const files=trace.sourceFiles||[...new Set(Object.values(trace.evidence.methods).map(m=>m.File))]
             data.sources=sources.context(snapshot,files,targets)
+            data.lookup=sources.manifest(snapshot)
+            if(trace.evidence&&!previous)sources.outline(trace.evidence,data.sources)
         }
+        if(trace.evidence&&JSON.stringify(trace.evidence).length>140000)throw Error('Caller trace too large. Narrow the change.')
         return trace
     }
     if(previous){
