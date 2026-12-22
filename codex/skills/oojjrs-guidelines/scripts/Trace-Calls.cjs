@@ -218,16 +218,17 @@ function analyze(home,snapshot,targets){
     const env={...process.env,DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE:'true',DOTNET_CLI_HOME:builds,DOTNET_CLI_TELEMETRY_OPTOUT:'1',DOTNET_NOLOGO:'1',DOTNET_GENERATE_ASPNET_CERTIFICATE:'false'}
     try{
         execFileSync('dotnet',['build',project,'-c','Release','--disable-build-servers','--artifacts-path',output,'--nologo','-p:NuGetAudit=false','-p:ImportDirectoryBuildProps=false','-p:ImportDirectoryBuildTargets=false'],{...options,env,cwd:tool})
-        const Files=[...snapshot.files.keys()].filter(f=>/\.cs$/i.test(f))
         const SourceOnly=!!snapshot.unity?.context.sourceOnly
+        const Files=SourceOnly?snapshot.unity.units.flatMap(unit=>unit.Files):[...snapshot.files.keys()].filter(f=>/\.cs$/i.test(f))
         const input=JSON.stringify({Files,Targets:targets,Units:SourceOnly?null:snapshot.unity?.units,HasImplicitUsings:snapshot.implicitUsings,SourceOnly})
         const variants=JSON.parse(execFileSync('dotnet',[path.join(output,'bin','CallTrace','release','CallTrace.dll')],{...options,env,cwd:snapshot.root,input}))
         const builds=Object.values(variants).filter(Boolean)
         const gaps=builds.flatMap(build=>build.gaps||[])
-        const incomplete=SourceOnly?'Unity compiler response unavailable. Source candidates only.':
-            gaps.length&&builds.some(build=>build.collections.length)?gaps.slice(0,5).join(', '):null
-        const graph=incomplete?{methods:{},sites:[],paths:[],incomplete,collections:[]} : proofGraph(variants)
-        if(incomplete){
+        const incomplete=gaps.length&&builds.some(build=>build.collections.length)?gaps.slice(0,5).join(', '):null
+        const graph=SourceOnly||incomplete?{methods:{},sites:[],paths:[]} : proofGraph(variants)
+        if(SourceOnly)graph.sourceTargets=targets
+        else if(incomplete)graph.incomplete=incomplete
+        if(SourceOnly||incomplete){
             const changes=new Map()
             for(const build of builds)for(const change of build.collections)changes.set(JSON.stringify(change),change)
             graph.collections=[...changes.values()]
@@ -286,6 +287,12 @@ function required(trace){
     const graph=trace?.evidence
     if(!graph)return {}
     const proofs={}
+    if(graph.unity?.sourceOnly){
+        const targets=Object.entries(graph.sourceTargets||{})
+        if(!targets.length)throw Error('Missing source review targets')
+        targets.forEach(([file,ranges],i)=>proofs['source#'+i]={file,ranges})
+        return proofs
+    }
     const groups=new Map()
     graph.paths.forEach(({changed,target,builds,emptyUncalledOverride,boundaries},i)=>{
         const method=graph.methods[target]
@@ -300,7 +307,7 @@ function required(trace){
     return proofs
 }
 function remember(home,trace,verdict){
-    if(!trace?.evidence)return
+    if(!trace?.evidence||trace.evidence.unity?.sourceOnly||trace.evidence.incomplete)return
     const {evidence,...identity}=trace
     const guarantees=Object.entries(required(trace)).map(([id,target])=>({...target,reason:verdict.resolutions[id].reason}))
     const sourceFiles=[...new Set(Object.values(evidence.methods).map(m=>m.File))]

@@ -95,7 +95,8 @@ function resolveUnity(root,assets,base,settings,read,track,projectSources,edits,
     const locked=exists(lockFile)?JSON.parse(readOnce(lockFile)).dependencies:{}
     const manifestFile=inProject('Packages/manifest.json')
     const direct=exists(manifestFile)?JSON.parse(readOnce(manifestFile)).dependencies:{}
-    if(projectSources&&!exists(artifacts)&&!exists(inProject('Library/PackageManager/projectResolution.json')))
+    const candidates=exists(artifacts)?fs.readdirSync(path.join(root,artifacts),{recursive:true}).filter(p=>path.basename(p)===settings.name+'.rsp').map(p=>local(artifacts,slash(p))).sort():[]
+    if(projectSources&&!candidates.length&&!exists(inProject('Library/PackageManager/projectResolution.json')))
         return pinnedSources(root,cache,settings,projectSources,read,locked,direct)
     const packages=new Map(),owners=new Map(),folders=new Map(),members=new Map()
     const definitions=new Map(),guids=new Map()
@@ -165,11 +166,10 @@ function resolveUnity(root,assets,base,settings,read,track,projectSources,edits,
     }
 
     for(const name of Object.keys(locked).filter(n=>owned.test(n)).sort())register(name)
-    const candidates=fs.readdirSync(path.join(root,artifacts),{recursive:true}).filter(p=>path.basename(p)===settings.name+'.rsp').map(p=>local(artifacts,slash(p))).sort()
     const editors=candidates.filter(p=>/^-define:UNITY_EDITOR$/m.test(readOnce(p)))
-    const selected=editors.length===1?editors[0]:null
-    if(!selected)throw Error('Need one current Unity editor response for '+settings.name)
-    const dir=path.posix.dirname(selected)
+    if(editors.length>1)throw Error('Ambiguous Unity editor response for '+settings.name)
+    const selected=editors[0]
+    const dir=selected&&path.posix.dirname(selected)
     const parsed=new Map()
     const ownedSource=file=>/^(?:Library\/PackageCache|Packages)\/com\.oojjrs\./.test(file)
     function hasSource(file){
@@ -229,6 +229,11 @@ function resolveUnity(root,assets,base,settings,read,track,projectSources,edits,
         if(projectSources){
             const own=members.get(settings.name)
             if(!own||own.size!==projectSources.length||projectSources.some(f=>!own.has(f)))throw Error('Project source membership mismatch: '+settings.name)
+        }
+        if(!selected){
+            if(!members.has(settings.name))throw Error('Unmapped assembly: '+settings.name)
+            const units=Array.from(members,([Name,files])=>({Name,Files:[...files]}))
+            return {units,context:{sourceOnly:true,versions}}
         }
         for(const [name,files] of members){
             if(owners.has(name)||!files.size)continue

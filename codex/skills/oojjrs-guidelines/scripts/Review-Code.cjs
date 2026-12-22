@@ -13,6 +13,10 @@ const home=process.env.STYLE_REVIEW_HOME||(fs.existsSync(managed)?managed:'H:/St
 const ensure=(ok,msg)=>{if(!ok)throw Error(msg)}
 const text=x=>typeof x==='string'&&x.trim().length>0
 const usage='start ID SCOPE FILE... | add ID FILE... | review ID "REQUIREMENTS AND INTENT" | decide ID | show ID | feedback < JSON | publish'
+if(require.main!==module){
+    module.exports={verdict}
+    return
+}
 if(['feedback','publish'].includes(action)){
     ensure(!process.env.STYLE_REVIEW_ACTIVE,'Nested review prohibited')
     ensure(id===undefined&&fs.existsSync(path.join(home,'publish.cjs')),usage)
@@ -125,6 +129,7 @@ function instructionsFor(data){
 function review(job,data,round){
     const request=path.join(dir,round+'.json')
     save(request,{...data,round,previous:job.last})
+    const sourceOnly=data.trace?.evidence?.unity?.sourceOnly
     const instructions=[
         'Independently review the complete supplied task diff only. No edits, execution of project code, other reviewers or external services.',
         sourcePolicy.instructions,
@@ -134,9 +139,14 @@ function review(job,data,round){
         'A conditional synchronous callback is a possible path within the consuming invocation. Check empty input, short circuiting, repeated calls and intervening effects. Never assume it executed for every element.',
         'For EVERY contract#identity# key, add collection and items to its resolution. Each is "retained", "replaced", "mixed" or "unknown". In the Korean reason compare updating in place with wholesale replacement. Trace the source of the incoming objects, equality, notifications, and what a consumer already holding a reference sees versus a new lookup. Check a fresh equivalent element beside a changed neighbor, even if another finding interrupts one route. Separate object identity from key identity and payload freshness. Report a contract violation with its impact and fix. If replacement is safe, explain the evidence. Do not assume a consumer retains references or that every snapshot must keep them. If required intent cannot be established, block.',
         'Follow trace.consumers and editorConsumers from each changed storage member through return values, argument forwarding, enumeration and writes. Links are possible data dependencies, not proof of identity or execution. Candidate links include unresolved or heuristic bindings. Verify the actual declarations, active modes, initialization, equality, retention and invalidation using the sources. Inspect the downstream implementations using read_source when not supplied. Check for retained references in consumers and compare them with fresh lookups under concrete reachable inputs. Cite the consumer files and lines in the relevant identity reasons. Distinguish unchanged elements from changed ones and do not invent a reference lifetime. If truncated, search for missing links. If trace.incomplete is present, provide actionable findings and identity resolutions, explicitly state the evidence limits and return blocked. Do not claim a build or complete caller guarantees.',
+        ...(sourceOnly?[
+            'Unity compiler metadata is unavailable. Review the source directly. For EVERY source# key (even on changes or blocked) return {"result":"reviewed"|"unresolved","reason":"Korean source evidence"}. Reviewed means you checked the changed ranges, including any findings. Trace relevant callers, callees, guards and effects using find_source and read_source. Cite files and lines. Check conditional branches, overloads and dependencies only where they could affect a conclusion. Do not claim a build, runtime dispatch or exhaustive caller guarantees.',
+            'Resolve every independent issue. A missing compiler response, candidate label, empty trace.paths, optional analogy or inapplicable conditional rule alone is not a blocker. Defer only a specific remaining issue that affects this diff. For each such blocker identify the location, missing fact and how the alternatives change the judgment. Mark the affected key unresolved. If all plausible alternatives agree, decide from the source.'
+        ]:[]),
         'Use your native review format. In overall_explanation put ONLY one compact JSON object on one line, without fences. It must contain these fields:',
         'round (exactly '+round+'), decision ("pass" only for a complete review with no findings, "changes" for fixes, "blocked" for uncertainty), evidence (specific Korean explanation), blockers (array of nonempty Korean strings ONLY for design questions or missing evidence, [] otherwise), resolutions (required JSON object, {} if none).',
-        'On pass resolve EVERY non-trace key in required with {"result":"fixed" or "pre_existing" or "false_positive","reason":"specific reason in Korean"}. Only prior review keys allow fixed. List each actionable issue exactly once in the native review findings in Korean. Never repeat it in blockers. Use "blocked" whenever blockers exist, including alongside native findings. Otherwise use "changes" when there are native findings. Do not propose unrelated changes.',
+        'On pass resolve EVERY required key except source# and trace# with {"result":"fixed" or "pre_existing" or "false_positive","reason":"specific reason in Korean"}. Only prior review keys allow fixed. List each actionable issue exactly once in the native review findings in Korean. Never repeat it in blockers. Do not propose unrelated changes.',
+        sourceOnly?'Use "changes" for native findings even alongside deferred checks in blockers. Use "blocked" for blockers without findings.':'Use "blocked" whenever blockers exist, including alongside native findings. Otherwise use "changes" when there are native findings.',
         'For trace evidence, each required.paths list indexes trace.paths. Each route is an ordered list of zero-based trace.sites indexes. Review all routes in the group. An emptyUncalledOverride is a body with zero statements and no compatible incoming route in these sources. It proves no caller guarantee. A possible subscription is conditional and carries no prior state guarantee. For EVERY required trace# key on pass return {"result":"verified","reason":"specific Korean evidence"}. Check each entry through the changed declaration and linked callees. Follow package implementations and overloads to their actual external boundaries, recording the file, line, checks and effects on each route. A static call candidate may be suppressed at runtime. Treat the selected Unity response and the same references with editor symbols removed as static variants, never evidence of an actual player build or dynamic dispatch. Other responses are not verified. Block when the required configuration, package or dispatch cannot be proven. In the Korean reason cite the actual callers and lines, the exact checks or catches on each distinct route, what is NOT guaranteed and any intervening effects. A boundary has no proven checks beyond it. Never infer a guarantee from a method name, missing evidence, or a different entry path. Block if any necessary path is unresolved. Reuse matching previously verified guarantees within their stated limits.',
         JSON.stringify({requirements:job.requirements,sources:data.sources,priorKeys:Object.keys(job.open||{}),required:data.required,trace:data.trace?.evidence||(data.trace&&{guarantees:data.trace.guarantees,sites:data.trace.sites,paths:data.trace.paths,unity:data.trace.unity,consumers:data.trace.consumers,editorConsumers:data.trace.editorConsumers}),...instructionsFor(data)}),
         data.diff
@@ -178,21 +188,26 @@ function verdict({thread,answer,hash,lookups},round,data){
     ensure(r.resolutions&&typeof r.resolutions==='object'&&!Array.isArray(r.resolutions),'Invalid Codex resolutions')
     const extra=comments.join('\n').trim().replace(/^(?:Full )?[Rr]eview comments?:\s*(?=- )/,'')
     const native=extra.split(/\n(?=- \[P[0-3]\])/).map(s=>s.trim()).filter(text)
-    const findings=[...new Set([...native,...r.blockers])]
-    if(r.decision==='pass'&&findings.length)r.decision=r.blockers.length?'blocked':'changes'
-    ensure(!Object.hasOwn(r,'findings')&&r.decision===(r.blockers.length?'blocked':native.length?'changes':'pass'),'Inconsistent Codex decision')
-    if(data.trace?.evidence?.incomplete&&r.decision!=='blocked'){
-        findings.push('호출 경로 확인 미완료 '+data.trace.evidence.incomplete)
-        r.decision='blocked'
-    }
-    if(data.lookup&&r.decision==='pass'){
-        const missing=lookup.missing(data.trace.evidence,lookups)
-        if(missing.length){
-            findings.push('호출부 원문 확인 누락 '+missing.join(', '))
-            r.decision='blocked'
+    const findings=[...new Set(native)]
+    const deferred=new Set(r.blockers)
+    const graph=data.trace?.evidence
+    const decisionFor=()=>deferred.size&&(!graph?.unity?.sourceOnly||!findings.length)?'blocked':findings.length?'changes':'pass'
+    ensure(!Object.hasOwn(r,'findings')&&(r.decision==='pass'||r.decision===decisionFor()||r.decision==='blocked'&&deferred.size),'Inconsistent Codex decision')
+    for(const key of Object.keys(data.required)){
+        const result=r.resolutions[key]
+        if(key.startsWith('source#'))
+            ensure(['reviewed','unresolved'].includes(result?.result)&&text(result.reason),'Missing source judgment '+key)
+        if(result?.result==='unresolved'){
+            ensure(text(result.reason),'Missing reason '+key)
+            if(!r.blockers.length)deferred.add(key+' '+result.reason)
         }
     }
-    return {round,hash,source:thread,reviewer:'codex exec review',decision:r.decision,evidence:r.evidence,findings,resolutions:r.resolutions}
+    if(graph?.incomplete)deferred.add('호출 경로 확인 미완료 '+graph.incomplete)
+    if(data.lookup&&decisionFor()==='pass'){
+        const missing=lookup.missing(graph,lookups)
+        if(missing.length)deferred.add('호출부 원문 확인 누락 '+missing.join(', '))
+    }
+    return {round,hash,source:thread,reviewer:'codex exec review',decision:decisionFor(),evidence:r.evidence,findings,deferred:[...deferred],resolutions:r.resolutions}
 }
 function check(job){
     const previous=read(path.join(dir,job.round+'.json'))
@@ -215,7 +230,7 @@ function decide(job,r){
         const resolution=r.resolutions[key]
         const allowed=['false_positive','pre_existing']
         if(status!=='passed')allowed.push('finding')
-        if(status==='blocked')allowed.push('unresolved')
+        if(r.deferred.length)allowed.push('unresolved')
         ensure(allowed.includes(resolution?.result)&&text(resolution.reason),'Missing comparison judgment '+key)
         if(key.startsWith('contract#identity#')){
             const choices=['retained','replaced','mixed','unknown']
@@ -225,7 +240,7 @@ function decide(job,r){
     if(status==='passed')for(const key of Object.keys(data.required)){
         const resolution=r.resolutions?.[key]
         const prior=Object.hasOwn(job.open||{},key)
-        const allowed=key.startsWith('trace#')?['verified']:prior?['fixed','pre_existing','false_positive']:['pre_existing','false_positive']
+        const allowed=key.startsWith('source#')?['reviewed']:key.startsWith('trace#')?['verified']:prior?['fixed','pre_existing','false_positive']:['pre_existing','false_positive']
         ensure(allowed.includes(resolution?.result)&&text(resolution.reason),'Missing review resolution '+key)
     }
     if(status==='passed')traceCalls.remember(cache,data.trace,r)
@@ -272,7 +287,8 @@ function execute(start){
         ensure(text(job.requirements),usage)
         if(job.last&&job.last.decision!=='pass'){
             job.open??={}
-            job.last.findings.forEach((f,i)=>job.open[job.last.round+'#'+i]=f)
+            const previousItems=[...job.last.findings,...(job.last.deferred||[])]
+            previousItems.forEach((f,i)=>job.open[job.last.round+'#'+i]=f)
             if(job.last.decision==='changes'){
                 const previous=read(path.join(dir,job.last.round+'.json'))
                 job.rejected=[...new Set([...(job.rejected||[]),digest(previous.diff)])]

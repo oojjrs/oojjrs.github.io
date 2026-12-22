@@ -114,3 +114,75 @@ test('only completed reads covering the actual omitted call sites can verify a n
     assert.deepEqual(missing(graph,audit([start,complete('10 try {\n11     Run();\n12 } catch {}\n')])),[])
     assert.deepEqual(missing(undefined,[]),[])
 })
+
+const {verdict}=require('../skills/oojjrs-guidelines/scripts/Review-Code.cjs')
+const traceCalls=require('../skills/oojjrs-guidelines/scripts/Trace-Calls.cjs')
+const {resolveUnity}=require('../skills/oojjrs-guidelines/scripts/Unity-Trace.cjs')
+
+function sourceReview(){
+    const evidence={unity:{sourceOnly:true},sourceTargets:{'Panel.cs':[[2,4]]},sites:[],paths:[],methods:{}}
+    const trace={evidence}
+    const required=traceCalls.required(trace)
+    function resolve(decision,blockers,item,comment){
+        const response={round:'r',decision,evidence:'Panel.cs:3',blockers,resolutions:{'source#0':item}}
+        const answer=[JSON.stringify(response),...comment].join('\n')
+        return verdict({thread:'t',answer,hash:'h',lookups:[]},'r',{trace,required,lookup:{}})
+    }
+    return {trace,required,resolve}
+}
+
+test('source review can pass without an editor response but cannot authorize cached caller guarantees',t=>{
+    const {trace,required,resolve}=sourceReview()
+    assert.deepEqual(required,{'source#0':{file:'Panel.cs',ranges:[[2,4]]}})
+    const result=resolve('pass',[],{result:'reviewed',reason:'Panel.cs:3 양쪽 분기 모두 표시 전에 이름을 반영한다.'},[])
+    assert.equal(result.decision,'pass')
+    const {root}=setup(t)
+    traceCalls.remember(root,trace,result)
+    assert.equal(fs.existsSync(path.join(root,'trace-cache.sqlite')),false)
+    assert.throws(()=>resolve('pass',[],undefined,[]),/Missing source judgment/)
+    assert.throws(()=>resolve('pass',[],{result:'verified',reason:'ok'},[]),/Missing source judgment/)
+})
+
+test('a configuration-dependent issue stays separate from an independent actionable finding',()=>{
+    const {resolve}=sourceReview()
+    const reason='Panel.cs:3 ENABLE_INPUT에 따라 입력 검사가 달라진다.'
+    const item={result:'unresolved',reason}
+    const comment='- [P1] Panel.cs:4 이름 갱신 누락'
+    const result=resolve('changes',[reason],item,[comment])
+    assert.equal(result.decision,'changes')
+    assert.deepEqual(result.deferred,[reason])
+    assert.deepEqual(result.findings,[comment])
+    assert.equal(resolve('blocked',[reason],item,[]).decision,'blocked')
+    assert.equal(resolve('pass',[],item,[]).decision,'blocked')
+    assert.equal(resolve('changes',[],{result:'reviewed',reason:'Panel.cs:4'},[comment]).decision,'changes')
+})
+
+test('unresolved caller evidence from a compiled trace still prevents approval',()=>{
+    const trace={evidence:{incomplete:'unresolved dispatch',paths:[],sites:[],methods:{}}}
+    const answer=JSON.stringify({round:'r',decision:'pass',evidence:'ok',blockers:[],resolutions:{}})
+    const result=verdict({thread:'t',answer,hash:'h'},'r',{trace,required:{}})
+    assert.equal(result.decision,'blocked')
+    assert.match(result.deferred[0],/unresolved dispatch/)
+})
+
+test('an existing Unity cache directory without a compiler response still permits source review',t=>{
+    const {root}=setup(t)
+    const folder='Assets/Sources'
+    const file=folder+'/Panel.cs'
+    fs.mkdirSync(path.join(root,folder),{recursive:true})
+    fs.mkdirSync(path.join(root,'Library/Bee/artifacts'),{recursive:true})
+    fs.writeFileSync(path.join(root,file),'class Panel {}')
+    fs.writeFileSync(path.join(root,folder,'App.asmdef'),'{"name":"App"}')
+    fs.writeFileSync(path.join(root,folder,'App.asmdef.meta'),'guid: '+ 'a'.repeat(32))
+    const read=name=>fs.readFileSync(path.join(root,name),'utf8')
+    const inspect=()=>resolveUnity(root,'Assets',root,{name:'App'},read,null,[file],new Set([file]),'$Trash/cache')
+    for(const resolved of [false,true]){
+        if(resolved){
+            fs.mkdirSync(path.join(root,'Library/PackageManager'))
+            fs.writeFileSync(path.join(root,'Library/PackageManager/projectResolution.json'),'{}')
+        }
+        const result=inspect()
+        assert.ok(result.context.sourceOnly)
+        assert.deepEqual(result.units,[{Name:'App',Files:[file]}])
+    }
+})
