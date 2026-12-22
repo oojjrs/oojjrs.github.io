@@ -51,7 +51,7 @@ function trace(source, changed) {
     }
     assert.deepEqual(normal.targets.map(declaration).sort(), [...changed].sort())
     const edges = normal.edges.map(edge => [declaration(edge.Caller), lines[edge.Line - 1].trim(), declaration(edge.Target)])
-    return {edges, entries: normal.entries.map(declaration), gaps: normal.gaps, line}
+    return {graph: normal, edges, entries: normal.entries.map(declaration), gaps: normal.gaps, line}
 }
 
 function checkGraph(source, changed, expected) {
@@ -201,6 +201,98 @@ class View {
     ])
     const deferred=trace(source.replace('.ToArray()', ''),[ctor])
     assert.ok(deferred.gaps.some(gap=>gap.startsWith('Indirect reference:')))
+})
+
+test('immediate predicates trace to their consumer including short circuits and nested lambdas', () => {
+    const read='static bool Read(int x) => x != 0;'
+    const main='static void Main()'
+    const source=`
+using System.Collections.Generic;
+using System.Linq;
+class State {
+    static bool Read(int x) => x != 0;
+    static void Main()
+    {
+        var data = new List<int> { 0, 1 };
+        data.Any(x => Read(x));
+        Enumerable.All(data, x => Read(x));
+        data.Where(x => Read(x)).ToList();
+        data.ForEach(x => { Read(x); });
+        data.Any(x => data.Any(y => Read(y + x)));
+    }
+}`
+    const calls=source.split('\n').map(s=>s.trim()).filter(s=>s.includes('=>')&&!s.includes('static'))
+    const {graph,gaps,edges}=trace(source,[read])
+    assert.deepEqual(gaps,[])
+    assert.deepEqual(edges.sort(),calls.map(s=>[main,s,read]).sort())
+    assert.ok(graph.edges.every(e=>e.Call.includes('conditional synchronous callback')))
+    assert.ok(graph.edges.some(e=>e.Call.includes('Enumerable.Any inside Enumerable.Any')))
+})
+
+test('stored, asynchronous, lazy and lookalike lambdas do not inherit caller guarantees', () => {
+    const read='static bool Read(int x) => x != 0;'
+    const source=`
+using System;
+using System.Linq;
+class State {
+    static bool Read(int x) => x != 0;
+    static void Any(Func<int,bool> fn) {}
+    static void Main()
+    {
+        var data = new[] { 0, 1 };
+        var lazy = data.Where(x => data.Any(y => Read(x + y)));
+        Func<int,bool> saved = x => Read(x);
+        Any(x => Read(x));
+        Array.ForEach(data, async x => { await System.Threading.Tasks.Task.Yield(); Read(x); });
+    }
+}`
+    const {edges,gaps}=trace(source,[read])
+    assert.deepEqual(edges,[])
+    assert.equal(gaps.filter(g=>g.startsWith('Indirect reference:')).length,4)
+})
+
+test('collection checks follow member assignments and clear-refill independently of local snapshots', () => {
+    const update='static void Sync(List<object> input)'
+    const {graph,gaps}=trace(`
+using System.Collections.Generic;
+class State {
+    static Dictionary<int,object> cache = new();
+    static List<object> items = new();
+    static string label;
+    static void Main() { Sync(new List<object>()); }
+    static void Sync(List<object> input)
+    {
+        var next = new Dictionary<int,object>();
+        var temp = input;
+        temp = new List<object>();
+        cache = next;
+        items.Clear();
+        items.AddRange(input);
+        label = "test";
+    }
+}`,[update])
+    assert.deepEqual(gaps,[])
+    assert.deepEqual(graph.collections.map(c=>[c.Owner,c.Operation]),[['State.cache','assign'],['State.items','clear and refill']])
+})
+
+test('both compilation variants follow a synchronous predicate into its project helper', () => {
+    const runtime=dotnet(['--list-runtimes']).split(/\r?\n/).map(r=>r.match(/^Microsoft\.NETCore\.App (10\.\S+) \[([^\]]+)\]/)).find(Boolean)
+    assert.ok(runtime)
+    const refs=['System.Private.CoreLib.dll','System.Runtime.dll','System.Linq.dll','System.Collections.dll'].map(name=>path.join(runtime[2],runtime[1],name))
+    const file='Consumer.cs'
+    fs.writeFileSync(path.join(work,file),`using System.Linq;
+class Consumer {
+    static bool Read(int x) => x > 0;
+    static bool Has(int[] items) => items.Any(x => Read(x));
+    static void Main() { Has(new[] { 1 }); }
+}`)
+    const input={Files:[file],Targets:{[file]:[[4,4]]},Units:[
+        {Name:'Product',Files:[file],References:refs,Dependencies:[],Defines:['UNITY_EDITOR']}
+    ]}
+    for(const graph of Object.values(JSON.parse(dotnet(['bin/CallTrace/release/CallTrace.dll'],JSON.stringify(input))))){
+        assert.deepEqual(graph.gaps,[])
+        assert.ok(graph.calls.some(e=>graph.methods[e.Target].Name==='Consumer.Read(int)'&&e.Call.includes('Enumerable.Any')))
+    }
 })
 
 test('a call to a base contract reaches its concrete implementation across compilation units', () => {

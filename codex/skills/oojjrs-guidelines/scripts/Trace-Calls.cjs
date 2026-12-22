@@ -11,7 +11,7 @@ const source=path.join(tool,'Program.cs')
 const project=path.join(tool,'CallTrace.csproj')
 const {resolveUnity}=require('./Unity-Trace.cjs')
 const sources=require('./Review-Sources.cjs')
-const version=digest([__filename,require.resolve('./Review-Code.cjs'),require.resolve('./Review-Sources.cjs'),require.resolve('./Review-Lookup.cjs'),require.resolve('./Unity-Trace.cjs'),source,path.join(tool,'Dispatch.cs'),project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
+const version=digest([__filename,require.resolve('./Review-Code.cjs'),require.resolve('./Review-Sources.cjs'),require.resolve('./Review-Lookup.cjs'),require.resolve('./Unity-Trace.cjs'),source,path.join(tool,'Dispatch.cs'),path.join(tool,'ReviewFacts.cs'),project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
 
 function inventory(root,changed){
     const temporary=path.resolve(root,'$Trash')
@@ -135,7 +135,7 @@ function inventory(root,changed){
     return {root,files,unity,implicitUsings,signature:digest(JSON.stringify([root,unity?.context,...files]))}
 }
 function proofGraph(variants){
-    const methods={},paths=new Map(),sites=[],ids=new Map()
+    const methods={},paths=new Map(),sites=[],ids=new Map(),collections=new Map()
     function site(edge, key){
         const {Receivers,Current,...rest}=edge
         const info={...rest,Caller:key(edge.Caller),Target:key(edge.Target)}
@@ -149,6 +149,11 @@ function proofGraph(variants){
     for(const [build,graph] of Object.entries(variants)){
         if(!graph)continue
         if(graph.gaps.length)throw Error('Caller trace blocked: '+graph.gaps.slice(0,5).join(', '))
+        for(const change of graph.collections){
+            const key=JSON.stringify(change)
+            if(!collections.has(key))collections.set(key,{...change,builds:[]})
+            collections.get(key).builds.push(build)
+        }
         const key=id=>build+'/'+id
         for(const [id,m] of Object.entries(graph.methods))methods[key(id)]=m
         for(const changed of graph.targets){
@@ -185,7 +190,7 @@ function proofGraph(variants){
             }
         }
     }
-    return {methods,sites,paths:[...paths.values()]}
+    return {methods,sites,paths:[...paths.values()],collections:[...collections.values()]}
 }
 function ranges(tmp,file){
     const before=path.join(tmp,'before',file)
@@ -286,7 +291,7 @@ function remember(home,trace,verdict){
     const {evidence,...identity}=trace
     const guarantees=Object.entries(required(trace)).map(([id,target])=>({...target,reason:verdict.resolutions[id].reason}))
     const sourceFiles=[...new Set(Object.values(evidence.methods).map(m=>m.File))]
-    const record={...identity,guarantees,sourceFiles,sites:evidence.sites,paths:evidence.paths,source:verdict.source,unity:evidence.unity}
+    const record={...identity,guarantees,sourceFiles,collections:evidence.collections,sites:evidence.sites,paths:evidence.paths,source:verdict.source,unity:evidence.unity}
     const db=database(home)
     try{db.prepare('insert or replace into approved values(?,?)').run(trace.key,JSON.stringify(record))}
     finally{db.close()}

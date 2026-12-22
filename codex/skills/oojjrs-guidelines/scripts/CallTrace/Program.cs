@@ -304,17 +304,6 @@ public sealed partial class Program
         }
     }
 
-    private static bool IsMaterializedSelector(SemanticModel model, AnonymousFunctionExpressionSyntax lambda)
-    {
-        if (lambda.Parent?.Parent?.Parent is not InvocationExpressionSyntax select || select.Parent?.Parent is not InvocationExpressionSyntax array)
-            return false;
-        return model.GetSymbolInfo(select).Symbol is IMethodSymbol { Name: "Select" } selector &&
-            model.GetSymbolInfo(array).Symbol is IMethodSymbol { Name: "ToArray" } materializer &&
-            selector.ContainingType.ToDisplayString() == "System.Linq.Enumerable" &&
-            SymbolEqualityComparer.Default.Equals(selector.ContainingType, materializer.ContainingType) &&
-            selector.ContainingAssembly.Name is "System.Linq" or "System.Core";
-    }
-
     private static InvocationExpressionSyntax? EventInvocation(SyntaxNode name)
     {
         SyntaxNode access = name.Parent is MemberAccessExpressionSyntax member && member.Name == name ? member : name;
@@ -386,6 +375,7 @@ public sealed partial class Program
             return model;
         }
 
+        var collections = new HashSet<CollectionChange>();
         var names = new Dictionary<string, List<SyntaxNode>>();
         var creations = new List<SyntaxNode>();
         var types = new List<TypeDeclarationSyntax>();
@@ -400,6 +390,7 @@ public sealed partial class Program
                     if (IsCallable(node))
                     {
                         _targets.Add(GetKey(node));
+                        collections.UnionWith(CollectionChanges(GetModel(tree), node));
                         pendingMethods.Enqueue(node);
                         if (input.Units != null)
                             outgoingMethods.Enqueue(node);
@@ -539,7 +530,8 @@ public sealed partial class Program
                         FollowSubscription(signal, subscription, key, names.GetValueOrDefault(signal.Name, []), GetModel, pendingMethods);
                     continue;
                 }
-                if ((caller == null) || ((reference == use) && (constructor == false) && (symbol is IMethodSymbol) && (property == null)) || use.Ancestors().TakeWhile(x => x != caller).OfType<AnonymousFunctionExpressionSyntax>().Any(lambda => IsMaterializedSelector(model, lambda) == false))
+                var callbacks = use.Ancestors().TakeWhile(x => x != caller).OfType<AnonymousFunctionExpressionSyntax>().Select(x => SynchronousConsumer(model, x)).ToArray();
+                if ((caller == null) || ((reference == use) && (constructor == false) && (symbol is IMethodSymbol) && (property == null)) || callbacks.Contains(null))
                 {
                     _gaps.Add("Indirect reference: " + GetKey(use));
                     continue;
@@ -553,7 +545,7 @@ public sealed partial class Program
                     if (invoked.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute"))
                         _gaps.Add("Conditional argument needs verification: " + GetKey(outer));
                 }
-                _edges.Add(dispatch.Value.Link(caller, reference, key, symbol, info.Symbol, model.GetOperation((SyntaxNode?)call ?? expression)));
+                _edges.Add(WithCallbacks(dispatch.Value.Link(caller, reference, key, symbol, info.Symbol, model.GetOperation((SyntaxNode?)call ?? expression)), callbacks));
                 pendingMethods.Enqueue(caller);
             }
         }
@@ -590,7 +582,7 @@ public sealed partial class Program
                 if ((operation != root) && (operation is ILocalFunctionOperation or INameOfOperation))
                     continue;
                 var site = operation.Syntax;
-                if ((operation.Type?.TypeKind == TypeKind.Dynamic) || (operation is IInvalidOperation or ITypeParameterObjectCreationOperation or IDynamicInvocationOperation or IDynamicObjectCreationOperation or IDynamicMemberReferenceOperation or IDynamicIndexerAccessOperation or IAnonymousFunctionOperation or IFunctionPointerInvocationOperation))
+                if ((operation.Type?.TypeKind == TypeKind.Dynamic) || (operation is IInvalidOperation or ITypeParameterObjectCreationOperation or IDynamicInvocationOperation or IDynamicObjectCreationOperation or IDynamicMemberReferenceOperation or IDynamicIndexerAccessOperation or IFunctionPointerInvocationOperation) || ((operation is IAnonymousFunctionOperation) && ((site is not AnonymousFunctionExpressionSyntax lambda) || (SynchronousConsumer(model, lambda) == null))))
                 {
                     _gaps.Add("Unresolved outgoing call: " + GetKey(site));
                     continue;
@@ -638,7 +630,8 @@ public sealed partial class Program
                         }
                         var destination = GetKey(target);
                         _methods.TryAdd(destination, new(method.ToDisplayString(), target.SyntaxTree.FilePath, GetLine(target), target.ToString(), method.ContainingAssembly.Name));
-                        calls.Add(new(key, GetLine(site), site.SpanStart, site.Span.End, destination, site.ToString()));
+                        var callbacks = site.Ancestors().TakeWhile(x => x != caller).OfType<AnonymousFunctionExpressionSyntax>().Select(x => SynchronousConsumer(model, x)).ToArray();
+                        calls.Add(WithCallbacks(new(key, GetLine(site), site.SpanStart, site.Span.End, destination, site.ToString()), callbacks));
                         outgoingMethods.Enqueue(target);
                     }
                 }
@@ -650,6 +643,6 @@ public sealed partial class Program
             if (tree.GetRoot().ContainsDirectives)
                 CheckInactive(tree, otherTrees[tree.FilePath], input);
         }
-        return new { calls, boundaries, targets = _targets, methods = _methods, edges = _edges, entries = _entries, gaps = _gaps };
+        return new { collections, calls, boundaries, targets = _targets, methods = _methods, edges = _edges, entries = _entries, gaps = _gaps };
     }
 }
