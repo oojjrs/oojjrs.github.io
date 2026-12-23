@@ -175,6 +175,19 @@ test('C# file boundaries, Boolean properties and member order each require a rev
     assert.deepEqual(Object.keys(design.focus(files,[],{...guide,rules:rules.slice(2)}).compare),['booleanProperty'])
 })
 
+test('guard decisions start with actual boundaries and stay mandatory without examples',()=>{
+    const topics=['validation.defensive','design.guarantee','validation.boundary','validation.client','validation.expiry']
+    const guide={scope:'code/csharp',rules:topics.map((topic,event)=>({event,topic})),passages:[{id:'fn.4'}]}
+    const plan=design.focus(['Server/Rewards.cs'],[],guide)
+    assert.deepEqual(plan.rules.map(r=>r.topic),topics)
+    assert.deepEqual(plan.passages.map(p=>p.id),['fn.4'])
+    const required=design.obligations(plan)
+    assert.ok(required['contract#intent#guardNeed'].check)
+    assert.equal(design.missing({required},{}).length,1)
+    assert.ok(design.focus(['Packages/Owned/A.cs'],[],{...guide,scope:'code/library'}).compare.guardNeed)
+    assert.deepEqual(design.focus(['Assets/Plugins/Vendor.cs'],[],guide).compare,{})
+})
+
 test('only applicable first-party contracts follow planned files and later additions',()=>{
     const plan=(files,scope)=>Object.keys(design.focus(files,[],{scope,rules:[],passages:[]}).compare)
     assert.deepEqual(plan(['Entity/TileManager.cs']),['recordRefresh'])

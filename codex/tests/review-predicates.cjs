@@ -63,6 +63,29 @@ class Entry { static void Main() { Hub.Net.Receive("One"); Hub.Net.Create("One")
     assert.ok(presentation.every(x=>x.Owner.includes('Hub.Net.Receive')))
 })
 
+test('changed guard sites distinguish framework helpers from unrelated names and ordinary control flow',t=>{
+    const {result}=scenario(t,`
+using System;
+using static System.ArgumentNullException;
+using Range = System.ArgumentOutOfRangeException;
+class Other { public static void ThrowIfNegative(int value) {} }
+class Entry {
+    public static void Check(string icon, int count) {
+        ThrowIfNull(icon);
+        Range.ThrowIfNegative(count);
+        Other.ThrowIfNegative(count);
+        if (icon.Length == 0) throw new ArgumentException();
+        if (count == 0) return;
+        if (count == 1) Console.WriteLine("ThrowIfNull(icon)");
+    }
+    static void Main() { Check("coin", 2); }
+}
+`.trimStart())
+    const guards=result.evidence.guards
+    assert.deepEqual(guards.map(g=>[g.Kind,g.Line]),[['ThrowIfNull',7],['ThrowIfNegative',8],['throw',10],['exit',11]])
+    assert.ok(guards.every(g=>g.Declaration===6))
+})
+
 test('immediate LINQ method groups are conditional and logging argument reads keep their compile-time condition',t=>{
     const {root,result,check}=scenario(t,`
 using System.Diagnostics;

@@ -8,6 +8,46 @@ public sealed partial class Program
 {
     private sealed record CollectionChange(string File, int Line, string Owner, string Type, string Operation);
 
+    private sealed record Guard(string File, int Line, int Offset, int Declaration, string Kind);
+
+    private static Guard? DefensiveCheck(SyntaxNode node, int[][] ranges, Func<SyntaxTree, SemanticModel> getModel)
+    {
+        string kind;
+        if (node is InvocationExpressionSyntax call)
+        {
+            var name = (call.Expression as MemberAccessExpressionSyntax)?.Name ?? call.Expression as SimpleNameSyntax;
+            if (name == null || name.Identifier.ValueText.StartsWith("ThrowIf", StringComparison.Ordinal) == false)
+                return null;
+
+            var method = getModel(node.SyntaxTree).GetSymbolInfo(call).Symbol as IMethodSymbol;
+            if (method != null && (method.IsStatic == false || method.ContainingNamespace.ToDisplayString() != "System" || method.ContainingType.Name.EndsWith("Exception", StringComparison.Ordinal) == false))
+                return null;
+
+            kind = name.Identifier.ValueText;
+        }
+        else if (node is ThrowStatementSyntax { Expression: not null } or ThrowExpressionSyntax)
+        {
+            kind = "throw";
+        }
+        else if (node is IfStatementSyntax branch)
+        {
+            var exit = branch.Statement is BlockSyntax { Statements: [var single] } ? single : branch.Statement;
+            if (exit is not (ReturnStatementSyntax or BreakStatementSyntax or ContinueStatementSyntax or YieldStatementSyntax { Expression: null }))
+                return null;
+            if (IsChanged(branch.Condition, ranges) == false && IsChanged(exit, ranges) == false)
+                return null;
+
+            kind = "exit";
+        }
+        else
+        {
+            return null;
+        }
+
+        var owner = node.Ancestors().FirstOrDefault(IsCallable);
+        return new(node.SyntaxTree.FilePath, GetLine(node), node.SpanStart, owner == null ? 0 : GetLine(owner), kind);
+    }
+
     private static IEnumerable<CollectionChange> CollectionChanges(SemanticModel model, SyntaxNode method, HashSet<ISymbol> storage)
     {
         if (method is ConstructorDeclarationSyntax)

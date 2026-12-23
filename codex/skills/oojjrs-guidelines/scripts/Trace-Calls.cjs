@@ -308,7 +308,7 @@ function analyze(home,snapshot,targets,Preview,inspectUncalled){
             graph.collections=[...changes.values()]
         }
         if(snapshot.projectConfiguration)graph.projectConfiguration=snapshot.projectConfiguration
-        for(const name of ['conversions','presentation']){
+        for(const name of ['conversions','guards','presentation']){
             const facts=new Map()
             for(const [build,variant] of Object.entries(variants)){
                 for(const fact of variant?.[name]||[]){
@@ -472,7 +472,7 @@ function remember(home,trace,verdict){
     if(evidence.sites.some(s=>s.conditionalSymbols)||evidence.paths.some(p=>p.noSourceCaller||p.boundaries.some(b=>b.conditionalSymbols)))return
     const guarantees=Object.entries(required(trace)).map(([id,target])=>({...target,reason:verdict.resolutions[id].reason}))
     const sourceFiles=[...new Set(Object.values(evidence.methods).map(m=>m.File))]
-    const record={...identity,guarantees,sourceFiles,prefabs:evidence.prefabs,projectConfiguration:evidence.projectConfiguration,conversions:evidence.conversions,presentation:evidence.presentation,collections:evidence.collections,responsibilities:evidence.responsibilities,consumers:evidence.consumers,editorConsumers:evidence.editorConsumers,sites:evidence.sites,subscriptions:evidence.subscriptions,paths:evidence.paths,source:verdict.source,unity:evidence.unity}
+    const record={...identity,guarantees,sourceFiles,prefabs:evidence.prefabs,projectConfiguration:evidence.projectConfiguration,conversions:evidence.conversions,guards:evidence.guards,presentation:evidence.presentation,collections:evidence.collections,responsibilities:evidence.responsibilities,consumers:evidence.consumers,editorConsumers:evidence.editorConsumers,sites:evidence.sites,subscriptions:evidence.subscriptions,paths:evidence.paths,source:verdict.source,unity:evidence.unity}
     if(!withinBudget(record))return
     const db=database(home)
     try{db.prepare('insert or replace into approved values(?,?)').run(trace.key,JSON.stringify(record))}

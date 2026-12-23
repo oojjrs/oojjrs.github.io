@@ -23,6 +23,11 @@ function includeContracts(files,studies,guide,topics,units,compare,context){
     const library=(guide.scope||'').split(',').some(scope=>/^(?:code|unity)\/library(?:\/|$)/.test(scope))
     const paths=files.filter(f=>/\.cs$/i.test(f)&&(library||!/(^|\/)(?:Packages|Library|Plugins)\//i.test(f)))
     if(!paths.length)return
+    if(guide.rules.some(r=>r.topic==='validation.defensive')){
+        for(const topic of ['validation.defensive','validation.boundary','validation.client','validation.expiry','design.guarantee'])topics.add(topic)
+        units.add('fn.4')
+        compare.guardNeed='방어 코드를 넣기 전에 검사할 값마다 정상 동작 중 실패하는 실제 입력 경로, 앞단의 보장과 그 보장이 깨지는 지점, 여기서 처리할 이유를 확인한다. public이거나 호출자가 보이지 않는다는 사실만으로 외부 입력을 가정하지 않는다. 내부 구현 실수만 대비하거나 보장된 조건을 반복하는 검사, 요구에 없는 값 제약은 추가하지 않는다. 실제 외부 요청은 첫 상태 변경 전에 검증하고 콜백 후에는 달라질 수 있는 조건만 다시 확인한다. 근거가 모호하면 먼저 묻는다.'
+    }
     if(guide.rules.some(r=>r.topic==='layout.role')){
         topics.add('layout.role')
         topics.add('member.order')

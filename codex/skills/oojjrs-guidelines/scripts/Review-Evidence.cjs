@@ -6,6 +6,8 @@ function checks(trace){
     const result=prefabs.checks(trace)
     for(const [i,fact] of (graph?.conversions||[]).entries())
         result['contract#parse#'+i]=fact
+    for(const [i,fact] of (graph?.guards||[]).entries())
+        result['contract#guard#'+i]=fact
     const groups=new Map()
     for(const fact of graph?.presentation||[]){
         const type=fact.Target.startsWith('Hub.Ui.Panel.')?'panel':'dialog'
@@ -27,8 +29,22 @@ function cited(data,proof){
     return methods.some(m=>m.File===file&&line>=m.Line&&(line===m.Line||m.Body?.split(/\r?\n/)[line-m.Line]?.trim()))
 }
 
+function guardResult(data,item,answer){
+    if(['internal','redundant','unsupported'].includes(answer.need))return 'finding'
+    if(answer.result==='finding')return 'finding'
+    if(answer.result!=='false_positive')return 'unresolved'
+    if(answer.need==='flow'&&['exit','throw'].includes(item.Kind))return 'false_positive'
+    if(answer.need==='contract'&&typeof answer.requirement==='string'&&answer.requirement.trim()&&data.requirements?.includes(answer.requirement))
+        return 'false_positive'
+    if(!['external','invalidated','contract'].includes(answer.need)||!cited(data,answer.proof))return 'unresolved'
+    const {file,line}=answer.proof
+    if(file===item.File&&(line===item.Line||line===item.Declaration))return 'unresolved'
+    return 'false_positive'
+}
+
 function classify(data,key,item,answer){
     if(typeof answer.reason!=='string'||!answer.reason.trim())return 'unresolved'
+    if(key.startsWith('contract#guard#'))return guardResult(data,item,answer)
     if(answer.result==='pre_existing'&&cited(data,answer.proof)){
         const change=data.origins?.files?.find(f=>f.file===item.File)
         const basis=data.origins?.files?.find(f=>f.file===answer.proof.file)
@@ -48,7 +64,9 @@ function classify(data,key,item,answer){
     return 'unresolved'
 }
 
-function comment(key,item){
+function comment(key,item,reason){
+    if(key.startsWith('contract#guard#'))
+        return '- [P3] 방어 검사의 필요성을 확인하세요 — '+item.File+':'+item.Line+'\n  '+reason
     if(key.startsWith('contract#parse#')){
         const via=item.Serialization?' '+item.Serialization.replace(/:\d+$/,'')+'에서 다시 문자열로 만든다.':''
         return '- [P2] 입력 형식 보장 없이 예외가 나는 변환을 처리하세요 — '+item.File+':'+item.Line+
@@ -66,7 +84,7 @@ function comment(key,item){
 function enforce(data,resolutions,findings,deferred){
     prefabs.enforce(data,resolutions,findings,deferred,cited)
     for(const [key,item] of Object.entries(data.required)){
-        if(!/^contract#(parse|screen)#/.test(key))continue
+        if(!/^contract#(parse|screen|guard)#/.test(key))continue
         const answer=resolutions[key]||{}
         const result=classify(data,key,item,answer)
         const reason=typeof answer.reason==='string'&&answer.reason.trim()||'근거 누락'
@@ -78,13 +96,16 @@ function enforce(data,resolutions,findings,deferred){
         if(result!=='finding')continue
         const mark='['+key+']'
         const i=findings.findIndex(f=>f.includes(mark))
-        if(i<0)findings.push(comment(key,item))
+        if(i<0)findings.push(comment(key,item,reason))
         else findings[i]=findings[i].replace(mark,'').replace(/^(- \[P[0-3]\]) +/,'$1 ').trimEnd()
     }
 }
 
 const instructions=[
     prefabs.instructions,
+    'For EVERY contract#guard# key give need and a Korean reason tracing the tested value, its producer, caller guarantees, and why this check is or is not needed here. Also inspect other defensive code (including fallback, catch and implicit checks). For each new constraint require independent justification. Public visibility, a missing caller, a representable value, the guard itself, a server folder or throwing instead of hiding a bug cannot establish that justification.',
+    'Use need "internal" for internal mistakes alone, "redundant" for still-valid upstream guarantees and "unsupported" for speculative restrictions with no supporting path or contract in the supplied task. These require a separate style finding per site even if the check throws and even in new code without callers. Include [contract#guard#N] with its actual index in that finding. If a specific relevant source or product decision is genuinely missing, use need "unknown" and unresolved, explaining what is missing.',
+    'Use need "external" for demonstrated untrusted input, "invalidated" for an actual intervening operation that can break the guarantee, or "contract" for a required invariant or explicit API obligation. For these exemptions return false_positive with proof:{file,line} citing the concrete source, mutation or contract independently of the check and method declaration. For contract you may instead supply requirement with the exact relevant quotation from requirements. Do not remove validation of actual client requests on the server. For normal control flow (exit or throw only) use need "flow" and explain the intended branch and effect. Do not use flow for speculative guards.',
     'For EVERY contract#parse# key, also give input ("guaranteed", "unguarded", "unknown") and failure ("handled", "intentional", "escapes", "unknown"). Inspect the precise string source, checks on every caller and exceptions caught before and around this conversion. A service exception handler does not catch a format error. If the source is writable with no enforced format and there is no guard, use unguarded. Lack of a requirement to accept invalid text does not establish input validity or authorized fail-fast behavior. Treat a string to enum to string round trip separately from a typed input. Serialization identifies a ToString use, not proof of intent.',
     'Unguarded input with an escaping parse exception requires a finding. A demonstrated upstream invariant, applicable handler or explicit fail-fast contract can clear it. For contract#screen# bound Net calls to concrete UI require a finding. Only a designated initial subscription root can justify activation "initial" for panels. For any exemption or pre_existing on these keys include proof:{file,line} using a real project-relative source path and integer line, and explain the controlling evidence. Leave missing evidence unresolved. Do not assume a caller guarantee, an intent to crash or a presentation exemption.',
     'Put the literal marker [contract#parse#N] or [contract#screen#N] with its actual index in each corresponding native finding. Group the same calls within one key. Report other findings as usual.'

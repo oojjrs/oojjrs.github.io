@@ -75,6 +75,43 @@ test('the changed line itself cannot excuse the same new defect as pre-existing'
     const answer={input:'unguarded',failure:'escapes',result:'pre_existing',reason:'unchanged',proof}
     assert.equal(decide(packet,{[parse]:answer},'pass','').decision,'changes')
 })
+test('each speculative guard gets a finding and an omitted judgment blocks a pass',()=>{
+    const guards=[['Display.cs',12,'ThrowIfNull'],['Display.cs',13,'ThrowIfNegative'],['Reward.cs',11,'ThrowIfNegative']]
+        .map(([File,Line,Kind])=>({File,Line,Kind}))
+    const required=evidence.checks({evidence:{guards}})
+    assert.equal(Object.keys(required).length,3)
+    assert.deepEqual(evidence.checks({guards,guarantees:[]}),required)
+    const answers=Object.fromEntries(Object.keys(required).map((key,i)=>[key,{
+        need:['internal','redundant','unsupported'][i],result:'false_positive',reason:'no independent input source'
+    }]))
+    const r=decide({required},answers,'pass','')
+    assert.equal(r.decision,'changes')
+    assert.equal(r.findings.length,3)
+    for(const {File,Line} of guards)assert.ok(r.findings.some(f=>f.includes(File+':'+Line)))
+    const omitted=decide({required},{...answers,'contract#guard#1':undefined},'pass','')
+    assert.equal(omitted.decision,'blocked')
+    assert.equal(omitted.findings.length,2)
+})
+
+test('a public declaration and the guard itself cannot justify a restriction',()=>{
+    const key='contract#guard#0'
+    const guard={File:'Entry.cs',Declaration:1,Line:2,Kind:'ThrowIfNegative'}
+    const packet={required:{[key]:guard},requirements:'Reject negative counts.',sources:[
+        {file:'Entry.cs',source:'public void Set(int count) {\n    ArgumentOutOfRangeException.ThrowIfNegative(count);\n}'},
+        {file:'Caller.cs',source:'store.Set(request.Count);\naction.Invoke();'}
+    ]}
+    const run=answer=>decide(packet,{[key]:{result:'false_positive',reason:'value source',...answer}},'pass','').decision
+    for(const line of [1,2])assert.equal(run({need:'external',proof:{file:'Entry.cs',line}}),'blocked')
+    for(const need of ['unknown','external','flow','invalidated','contract'])assert.equal(run({need}),'blocked')
+    assert.equal(run({need:'external',proof}),'pass')
+    assert.equal(run({need:'invalidated',proof:{...proof,line:2}}),'pass')
+    assert.equal(run({need:'contract',requirement:'Reject negative counts.'}),'pass')
+    assert.equal(run({need:'contract',requirement:'Reject missing names.'}),'blocked')
+    assert.equal(run({result:'finding',need:'unsupported'}),'changes')
+    guard.Kind='exit'
+    assert.equal(run({need:'flow'}),'pass')
+})
+
 test('reused trace evidence still requires the same decisions',()=>{
     assert.deepEqual(evidence.checks({...trace.evidence,guarantees:[]}),required)
 })
