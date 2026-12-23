@@ -403,6 +403,80 @@ class StoreHelper { void Remove() { System.Console.WriteLine(1); } }`)
     }
 })
 
+test('bound predicates keep the other receiver and the selected overload in both directions', () => {
+    const predicate = 'public bool Test(int n) => Positive(n);'
+    const caller = 'static int Pick(int[] values, Filter filter) => values.FirstOrDefault(filter.Test);'
+    const source = `
+using System.Linq;
+class Filter {
+    public bool Test(string text) => false;
+    ${predicate}
+    static bool Positive(int n) => n > 0;
+}
+class App {
+    ${caller}
+    static void Main() { Pick(new[] { 1 }, new Filter()); }
+}`
+    const {graph,gaps} = trace(source,[caller,predicate])
+    assert.deepEqual(gaps,[])
+    const direct = graph.edges.find(e=>e.Call.startsWith('filter.Test '))
+    assert.equal(direct.Current,false)
+    assert.match(direct.Call,/conditional synchronous callback via Enumerable.FirstOrDefault/)
+    assert.deepEqual(graph.calls.map(e=>graph.methods[e.Target].Name),['Filter.Test(int)','Filter.Positive(int)'])
+    assert.equal(graph.calls[0].Target,direct.Target)
+})
+
+test('a deferred selector follows explicit dispatch only when its enumeration is visible', () => {
+    const query = 'static IEnumerable<int> Query(int[] values, IScore score) => values.OrderBy(score.Read).Take(2);'
+    const source = `
+using System.Collections.Generic;
+using System.Linq;
+interface IScore {
+    int Read(int n);
+    int Read(string text);
+}
+class Score : IScore {
+    int IScore.Read(string text) => 0;
+    int IScore.Read(int n) => Value(n);
+    int Value(int n) => n;
+}
+class App {
+    ${query}
+    static void Main()
+    {
+        var score = new Score();
+        var result = Query(new[] { 1 }, score).ToArray();
+        foreach (var item in Query(result, score)) {}
+    }
+}`
+    const {graph,gaps} = trace(source,[query])
+    assert.deepEqual(gaps,[])
+    assert.deepEqual(graph.calls.map(e=>graph.methods[e.Target].Name),['Score.IScore.Read(int)','Score.Value(int)'])
+    assert.match(graph.calls[0].Call,/score.Read .*deferred callback during enumeration of Query via Enumerable.ToArray at Fixture.cs:.*foreach at Fixture.cs:/)
+    const escaped = trace(source.replace('.ToArray();',';').replace('Query(result, score)','Query(new[] { 1 }, score)'),[query])
+    assert.ok(escaped.gaps.some(gap=>gap.startsWith('Unresolved LINQ callback:')))
+    assert.deepEqual(escaped.graph.calls,[])
+})
+
+test('a property exposing a bound filter needs an actual consumer', () => {
+    const property = 'IEnumerable<int> Matches => values.Where(filter.Check);'
+    const source = `
+using System.Collections.Generic;
+using System.Linq;
+class Filter { public bool Check(int n) => n > 0; }
+class App {
+    int[] values;
+    Filter filter;
+    ${property}
+    bool Use() => Matches.Any();
+}`
+    const {graph,gaps} = trace(source,[property])
+    assert.deepEqual(gaps,[])
+    assert.match(graph.calls[0].Call,/enumeration of Matches via Enumerable.Any/)
+    const unused = trace(source.replace('bool Use() => Matches.Any();',''),[property])
+    assert.ok(unused.gaps.some(gap=>gap.startsWith('Unresolved LINQ callback:')))
+})
+
 test('both compilation variants follow a synchronous predicate into its project helper', () => {
     const runtime=dotnet(['--list-runtimes']).split(/\r?\n/).map(r=>r.match(/^Microsoft\.NETCore\.App (10\.\S+) \[([^\]]+)\]/)).find(Boolean)
     assert.ok(runtime)

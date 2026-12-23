@@ -367,7 +367,7 @@ public sealed partial class Program
             foreach (var file in unit.Files)
                 owners.Add(sources[file], assembly);
         }
-        var outgoingMethods = new Queue<SyntaxNode>();
+        var outgoingMethods = new Queue<(SyntaxNode Node, bool CallbacksOnly)>();
         var pendingMethods = new Queue<SyntaxNode>();
         var models = new Dictionary<SyntaxTree, SemanticModel>();
         SemanticModel GetModel(SyntaxTree tree)
@@ -380,6 +380,7 @@ public sealed partial class Program
         var collections = new HashSet<CollectionChange>();
         var storage = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         var names = new Dictionary<string, List<SyntaxNode>>();
+        var callbackTrace = new CallbackTrace(names, GetModel);
         var creations = new List<SyntaxNode>();
         var types = new List<TypeDeclarationSyntax>();
         var dispatch = new Lazy<Dispatch>(() => new Dispatch(types.Select(t => GetModel(t.SyntaxTree).GetDeclaredSymbol(t)).OfType<INamedTypeSymbol>()));
@@ -395,8 +396,7 @@ public sealed partial class Program
                         _targets.Add(GetKey(node));
                         collections.UnionWith(CollectionChanges(GetModel(tree), node, storage));
                         pendingMethods.Enqueue(node);
-                        if (input.Units != null)
-                            outgoingMethods.Enqueue(node);
+                        outgoingMethods.Enqueue((node, input.Units == null));
                     }
                     else if (node is BaseMethodDeclarationSyntax or IndexerDeclarationSyntax or GlobalStatementSyntax or PrimaryConstructorBaseTypeSyntax or ParameterListSyntax { Parent: ClassDeclarationSyntax or StructDeclarationSyntax })
                     {
@@ -543,10 +543,10 @@ public sealed partial class Program
                         FollowSubscription(signal, subscription, key, names.GetValueOrDefault(signal.Name, []), GetModel, pendingMethods);
                     continue;
                 }
-                var callbacks = use.Ancestors().TakeWhile(x => x != caller).OfType<AnonymousFunctionExpressionSyntax>().Select(x => SynchronousConsumer(model, x)).ToArray();
+                var callbacks = use.Ancestors().TakeWhile(x => x != caller).OfType<AnonymousFunctionExpressionSyntax>().Select(x => callbackTrace.Consumer(model, x)).ToArray();
                 if ((reference == use) && (constructor == false) && (symbol is IMethodSymbol) && (property == null))
                 {
-                    callbacks = callbacks.Prepend(SynchronousMethodGroup(model, model.GetOperation(expression))).ToArray();
+                    callbacks = callbacks.Prepend(callbackTrace.MethodGroup(model, model.GetOperation(expression))).ToArray();
                     reference = expression;
                 }
                 if ((caller == null) || callbacks.Contains(null))
@@ -565,10 +565,11 @@ public sealed partial class Program
         var calls = new HashSet<Edge>();
         var boundaries = new HashSet<Edge>();
         var expandedKeys = new HashSet<string>();
-        while (outgoingMethods.TryDequeue(out var caller))
+        while (outgoingMethods.TryDequeue(out var pending))
         {
+            var (caller, callbacksOnly) = pending;
             var key = GetKey(caller);
-            if (expandedKeys.Add(key) == false)
+            if ((callbacksOnly == false) && (expandedKeys.Add(key) == false))
                 continue;
             if (expandedKeys.Count > 100)
                 throw new InvalidOperationException("Callee graph exceeds the review budget. Narrow the change.");
@@ -582,26 +583,43 @@ public sealed partial class Program
             }
             if (root == null)
             {
-                if (caller is not AccessorDeclarationSyntax { Body: null, ExpressionBody: null })
+                if ((callbacksOnly == false) && (caller is not AccessorDeclarationSyntax { Body: null, ExpressionBody: null }))
                     _gaps.Add("No operation for " + key);
                 continue;
             }
 
             var pendingOperations = new Stack<IOperation>();
-            pendingOperations.Push(root);
+            if (callbacksOnly)
+            {
+                foreach (var reference in root.DescendantsAndSelf().OfType<IMethodReferenceOperation>())
+                {
+                    if (CallbackTrace.IsLinqArgument(reference) && (reference.Syntax.Ancestors().FirstOrDefault(IsCallable) == caller))
+                        pendingOperations.Push(reference);
+                }
+            }
+            else
+                pendingOperations.Push(root);
             while (pendingOperations.TryPop(out var operation))
             {
                 if ((operation != root) && (operation is ILocalFunctionOperation or INameOfOperation))
                     continue;
                 var site = operation.Syntax;
-                if ((operation.Type?.TypeKind == TypeKind.Dynamic) || (operation is IInvalidOperation or ITypeParameterObjectCreationOperation or IDynamicInvocationOperation or IDynamicObjectCreationOperation or IDynamicMemberReferenceOperation or IDynamicIndexerAccessOperation or IFunctionPointerInvocationOperation) || ((operation is IAnonymousFunctionOperation) && ((site is not AnonymousFunctionExpressionSyntax lambda) || (SynchronousConsumer(model, lambda) == null))))
+                if ((operation.Type?.TypeKind == TypeKind.Dynamic) || (operation is IInvalidOperation or ITypeParameterObjectCreationOperation or IDynamicInvocationOperation or IDynamicObjectCreationOperation or IDynamicMemberReferenceOperation or IDynamicIndexerAccessOperation or IFunctionPointerInvocationOperation) || ((operation is IAnonymousFunctionOperation) && ((site is not AnonymousFunctionExpressionSyntax lambda) || (callbackTrace.Consumer(model, lambda) == null))))
                 {
                     _gaps.Add("Unresolved outgoing call: " + GetKey(site));
                     continue;
                 }
-                foreach (var child in operation.ChildOperations)
-                    pendingOperations.Push(child);
-                var consumer = SynchronousMethodGroup(model, operation);
+                if (callbacksOnly == false)
+                {
+                    foreach (var child in operation.ChildOperations)
+                        pendingOperations.Push(child);
+                }
+                var consumer = callbackTrace.MethodGroup(model, operation);
+                if (consumer == null && operation is IMethodReferenceOperation unresolved && CallbackTrace.IsLinqArgument(unresolved))
+                {
+                    _gaps.Add("Unresolved LINQ callback: " + GetKey(site));
+                    continue;
+                }
                 var callees = consumer != null && operation is IMethodReferenceOperation group ? [group.Method] : GetCallees(operation);
                 foreach (var invoked in callees)
                 {
@@ -645,12 +663,17 @@ public sealed partial class Program
                         }
                         var destination = GetKey(target);
                         _methods.TryAdd(destination, new(method.ToDisplayString(), target.SyntaxTree.FilePath, GetLine(target), target.ToString(), method.ContainingAssembly.Name));
-                        var callbacks = site.Ancestors().TakeWhile(x => x != caller).OfType<AnonymousFunctionExpressionSyntax>().Select(x => SynchronousConsumer(model, x)).ToArray();
+                        var callbacks = site.Ancestors().TakeWhile(x => x != caller).OfType<AnonymousFunctionExpressionSyntax>().Select(x => callbackTrace.Consumer(model, x)).ToArray();
                         if (consumer != null)
                             callbacks = callbacks.Prepend(consumer).ToArray();
+                        if (callbacks.Contains(null))
+                        {
+                            _gaps.Add("Unresolved outgoing call: " + GetKey(site));
+                            continue;
+                        }
                         var edge = new Edge(key, GetLine(site), site.SpanStart, site.Span.End, destination, site.ToString());
                         calls.Add(WithConditions(WithCallbacks(edge, callbacks), model, site, caller));
-                        outgoingMethods.Enqueue(target);
+                        outgoingMethods.Enqueue((target, false));
                     }
                 }
             }
@@ -661,6 +684,6 @@ public sealed partial class Program
             if (tree.GetRoot().ContainsDirectives)
                 CheckInactive(tree, otherTrees[tree.FilePath], input);
         }
-        return new { collections, consumers, responsibilities, calls, boundaries, targets = _targets, methods = _methods, edges = _edges, entries = _entries, gaps = _gaps };
+        return new { collections, consumers, responsibilities, calls, boundaries, boundCallbacks = callbackTrace.HasBoundCallback, targets = _targets, methods = _methods, edges = _edges, entries = _entries, gaps = _gaps };
     }
 }

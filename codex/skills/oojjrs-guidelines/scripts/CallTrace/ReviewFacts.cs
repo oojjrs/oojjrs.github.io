@@ -63,42 +63,121 @@ public sealed partial class Program
         }
     }
 
-    private static string? SynchronousMethodGroup(SemanticModel model, IOperation? operation)
+    private sealed class CallbackTrace(Dictionary<string, List<SyntaxNode>> names, Func<SyntaxTree, SemanticModel> getModel)
     {
-        if (operation is not IMethodReferenceOperation { Method.IsAsync: false, Syntax: ExpressionSyntax expression, Parent: IDelegateCreationOperation { Parent: IArgumentOperation argument } } reference)
-            return null;
-        if ((reference.Method.IsStatic == false) && (reference.IsVirtual || (reference.Method.ContainingType.IsReferenceType == false) || reference.Instance is not IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }))
-            return null;
-        if (argument.Parameter?.OriginalDefinition.Type.TypeKind != TypeKind.Delegate)
-            return null;
+        private readonly Dictionary<ISymbol, string?> _uses = new(SymbolEqualityComparer.Default);
 
-        return SynchronousConsumer(model, expression);
-    }
+        public bool HasBoundCallback { get; private set; }
 
-    private static string? SynchronousConsumer(SemanticModel model, ExpressionSyntax expression)
-    {
-        if ((expression is AnonymousFunctionExpressionSyntax { AsyncKeyword.RawKind: not 0 }) || (expression.Parent is not ArgumentSyntax argument) || (argument.Parent?.Parent is not InvocationExpressionSyntax call))
-            return null;
-
-        while (model.GetSymbolInfo(call).Symbol is IMethodSymbol method)
+        private static bool IsEnumerable(IMethodSymbol method)
         {
-            var owner = method.ContainingType;
-            if (owner.ContainingAssembly.Name is not ("System.Linq" or "System.Core" or "System.Private.CoreLib" or "mscorlib" or "System.Collections"))
-                return null;
-
-            if (owner.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.List<T>")
-                return method.Name is "ForEach" or "Exists" or "Find" or "FindAll" or "FindLast" or "FindIndex" or "FindLastIndex" or "TrueForAll" or "RemoveAll" or "ConvertAll" ? "List." + method.Name : null;
-            if (owner.ToDisplayString() != "System.Linq.Enumerable")
-                return null;
-            if (method.Name is "Any" or "All" or "Count" or "LongCount" or "First" or "FirstOrDefault" or "Last" or "LastOrDefault" or "Single" or "SingleOrDefault" or "Aggregate" or "ToArray" or "ToList" or "ToDictionary" or "ToHashSet" or "ToLookup" or "Max" or "Min" or "MaxBy" or "MinBy" or "Sum" or "Average")
-                return "Enumerable." + method.Name;
-            if ((method.Name is not ("Where" or "Select" or "TakeWhile" or "SkipWhile")) || (call.Parent is not MemberAccessExpressionSyntax member) || (member.Parent is not InvocationExpressionSyntax next))
-                return null;
-
-            call = next;
+            return (method.ContainingAssembly.Name is "System.Linq" or "System.Core") && (method.ContainingType.ToDisplayString() == "System.Linq.Enumerable");
         }
 
-        return null;
+        public static bool IsLinqArgument(IMethodReferenceOperation method)
+        {
+            return (method.Parent is IDelegateCreationOperation { Parent: IArgumentOperation { Parent: IInvocationOperation invocation } }) && IsEnumerable(invocation.TargetMethod);
+        }
+
+        public string? MethodGroup(SemanticModel model, IOperation? operation)
+        {
+            if (operation is not IMethodReferenceOperation { Method.IsAsync: false, Syntax: ExpressionSyntax expression, Parent: IDelegateCreationOperation { Parent: IArgumentOperation argument } } reference)
+                return null;
+            if ((reference.Method.IsStatic == false) && (reference.Instance?.Type?.IsReferenceType != true))
+                return null;
+            if (argument.Parameter?.OriginalDefinition.Type.TypeKind != TypeKind.Delegate)
+                return null;
+
+            var consumer = Consumer(model, expression);
+            if ((consumer != null) && (reference.Method.IsStatic == false) && (reference.Instance is not IInstanceReferenceOperation) && IsLinqArgument(reference))
+                HasBoundCallback = true;
+            return consumer;
+        }
+
+        public string? Consumer(SemanticModel model, ExpressionSyntax expression)
+        {
+            if ((expression is AnonymousFunctionExpressionSyntax { AsyncKeyword.RawKind: not 0 }) || (expression.Parent is not ArgumentSyntax argument) || (argument.Parent?.Parent is not InvocationExpressionSyntax call))
+                return null;
+            if (model.GetSymbolInfo(call).Symbol is not IMethodSymbol method)
+                return null;
+            if ((method.ContainingAssembly.Name is "System.Private.CoreLib" or "mscorlib" or "System.Collections") && (method.ContainingType.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.List<T>"))
+                return method.Name is "ForEach" or "Exists" or "Find" or "FindAll" or "FindLast" or "FindIndex" or "FindLastIndex" or "TrueForAll" or "RemoveAll" or "ConvertAll" ? "List." + method.Name : null;
+
+            return Follow(model, call, true);
+        }
+
+        private string? Follow(SemanticModel model, InvocationExpressionSyntax call, bool allowReturn)
+        {
+            while ((model.GetSymbolInfo(call).Symbol is IMethodSymbol method) && IsEnumerable(method))
+            {
+                if (method.Name is "Any" or "All" or "Count" or "LongCount" or "First" or "FirstOrDefault" or "Last" or "LastOrDefault" or "Single" or "SingleOrDefault" or "Aggregate" or "ToArray" or "ToList" or "ToDictionary" or "ToHashSet" or "ToLookup" or "Max" or "Min" or "MaxBy" or "MinBy" or "Sum" or "Average")
+                    return "Enumerable." + method.Name;
+                if (method.Name is not ("Where" or "Select" or "TakeWhile" or "SkipWhile" or "OrderBy" or "OrderByDescending" or "ThenBy" or "ThenByDescending" or "Take" or "Skip" or "Distinct" or "Reverse"))
+                    return null;
+                if (call.Parent is CommonForEachStatementSyntax loop && loop.Expression == call)
+                    return "foreach";
+                if ((call.Parent is MemberAccessExpressionSyntax member) && (member.Expression == call) && (member.Parent is InvocationExpressionSyntax next))
+                {
+                    call = next;
+                    continue;
+                }
+                if (allowReturn && (call.Parent is ReturnStatementSyntax or ArrowExpressionClauseSyntax))
+                    return ReturnedQuery(model, call);
+
+                break;
+            }
+
+            return null;
+        }
+
+        private string? ReturnedQuery(SemanticModel model, InvocationExpressionSyntax call)
+        {
+            var declaration = call.Ancestors().FirstOrDefault(n => IsCallable(n) || n is AnonymousFunctionExpressionSyntax);
+            if (declaration is not (MethodDeclarationSyntax or PropertyDeclarationSyntax or AccessorDeclarationSyntax))
+                return null;
+            var owner = model.GetDeclaredSymbol(declaration);
+            if (owner is IMethodSymbol { AssociatedSymbol: IPropertySymbol property })
+                owner = property;
+            if ((owner is not (IMethodSymbol or IPropertySymbol)) || owner.IsVirtual || owner.IsAbstract || owner.IsOverride)
+                return null;
+
+            if (_uses.TryGetValue(owner, out var consumers) == false)
+            {
+                consumers = FindEnumerations(owner);
+                _uses.Add(owner, consumers);
+            }
+
+            return consumers;
+        }
+
+        private string? FindEnumerations(ISymbol owner)
+        {
+            var sites = new List<string>();
+            foreach (var use in names.GetValueOrDefault(owner.Name, []))
+            {
+                var model = getModel(use.SyntaxTree);
+                var expression = use.Parent is MemberAccessExpressionSyntax access && access.Name == use ? access : use;
+                var source = expression.Parent is InvocationExpressionSyntax invoke && invoke.Expression == expression ? invoke : expression;
+                var info = model.GetSymbolInfo(source);
+                if (SymbolEqualityComparer.Default.Equals(GetOriginal(info.Symbol), GetOriginal(owner)) == false)
+                {
+                    if (info.CandidateSymbols.Any(candidate => SymbolEqualityComparer.Default.Equals(GetOriginal(candidate), GetOriginal(owner))))
+                        return null;
+                    continue;
+                }
+
+                string? consumer = null;
+                if ((source.Parent is CommonForEachStatementSyntax loop) && (loop.Expression == source))
+                    consumer = "foreach";
+                else if ((source.Parent is MemberAccessExpressionSyntax member) && (member.Expression == source) && (member.Parent is InvocationExpressionSyntax next))
+                    consumer = Follow(model, next, false);
+                if (consumer == null || sites.Count >= 32)
+                    return null;
+                sites.Add($"{consumer} at {source.SyntaxTree.FilePath}:{GetLine(source)}");
+            }
+
+            return sites.Count > 0 ? "enumeration of " + owner.Name + " via " + string.Join(", ", sites) : null;
+        }
     }
 
     private static Edge WithConditions(Edge edge, SemanticModel model, SyntaxNode reference, SyntaxNode caller)
@@ -122,6 +201,7 @@ public sealed partial class Program
         if (callbacks.Length == 0)
             return edge;
 
-        return edge with { Call = $"{edge.Call} [conditional synchronous callback via {string.Join(" inside ", callbacks)}]" };
+        var label = callbacks.Any(c => c?.StartsWith("enumeration of ", StringComparison.Ordinal) == true) ? "deferred callback during" : "synchronous callback via";
+        return edge with { Call = $"{edge.Call} [conditional {label} {string.Join(" inside ", callbacks)}]" };
     }
 }

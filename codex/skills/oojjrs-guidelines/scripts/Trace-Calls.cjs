@@ -175,13 +175,14 @@ function proofGraph(variants,inspectUncalled){
         siteIds.set(edge,ids.get(id))
         return ids.get(id)
     }
+    const shared=variants.normal.boundCallbacks&&variants.unity&&JSON.stringify(variants.normal)===JSON.stringify(variants.unity)
     for(const [build,graph] of Object.entries(variants)){
-        if(!graph)continue
-        if(graph.gaps.length)throw Error('Caller trace blocked: '+graph.gaps.slice(0,5).join(', '))
+        if(!graph||shared&&build==='unity')continue
+        const builds=shared?['normal','unity']:[build]
         for(const change of graph.collections){
             const key=JSON.stringify(change)
             if(!collections.has(key))collections.set(key,{...change,builds:[]})
-            collections.get(key).builds.push(build)
+            collections.get(key).builds.push(...builds)
         }
         const key=id=>build+'/'+id
         const entries=new Set(graph.entries)
@@ -199,7 +200,7 @@ function proofGraph(variants,inspectUncalled){
                 if(target===changed||!next.length||boundaries.length||graph.methods[target].Assembly!==graph.methods[changed].Assembly){
                     const sequence=route.map(e=>site(e,key))
                     const id=JSON.stringify([build,changed,target,sequence])
-                    record(id,{changed:key(changed),target:key(target),route:sequence,builds:[build],boundaries:boundaries.map(e=>describe(e,key)),noSourceCaller})
+                    record(id,{changed:key(changed),target:key(target),route:sequence,builds,boundaries:boundaries.map(e=>describe(e,key)),noSourceCaller})
                 }
                 seen.add(target)
                 for(const edge of next){
@@ -217,7 +218,7 @@ function proofGraph(variants,inspectUncalled){
                     expand(changed,route.toReversed(),new Set())
                 }else if(!incoming.length){
                     if(current===changed&&graph.methods[current].AutoAccessor)
-                        record(key(changed),{changed:key(changed),target:key(changed),unreferencedAutoAccessor:true,route:[],builds:[build],boundaries:[]})
+                        record(key(changed),{changed:key(changed),target:key(changed),unreferencedAutoAccessor:true,route:[],builds,boundaries:[]})
                     else if(inspectUncalled&&graph.methods[current])
                         expand(changed,route.toReversed(),new Set(),key(current))
                     else throw Error('Unresolved entry: '+current+' in '+build)
@@ -235,7 +236,7 @@ function proofGraph(variants,inspectUncalled){
             visit(changed,[],new Set())
             if(paths.size===start){
                 if(!graph.methods[changed].EmptyOverride)throw Error('No compatible caller: '+changed)
-                record(key(changed),{changed:key(changed),target:key(changed),emptyUncalledOverride:true,route:[],builds:[build],boundaries:[]})
+                record(key(changed),{changed:key(changed),target:key(changed),emptyUncalledOverride:true,route:[],builds,boundaries:[]})
             }
         }
     }
@@ -277,9 +278,12 @@ function analyze(home,snapshot,targets,Preview,inspectUncalled){
                 if(!responsibilities.some(r=>JSON.stringify(r)===JSON.stringify(fact)))responsibilities.push({...fact,editor:true})
         if(Preview)return responsibilities
         const builds=Object.values(variants).filter(Boolean)
-        const gaps=builds.flatMap(build=>build.gaps||[])
-        const incomplete=gaps.length&&builds.some(build=>build.collections.length)?gaps.slice(0,5).join(', '):null
-        const graph=SourceOnly||incomplete?{methods:{},sites:[],paths:[]} : proofGraph(variants,inspectUncalled)
+        const gaps=[...new Set(builds.flatMap(build=>build.gaps||[]))]
+        const incomplete=gaps.length?gaps.slice(0,5).join(', '):null
+        const boundCallbacks=builds.some(build=>build.boundCallbacks)
+        if(incomplete&&!boundCallbacks&&!builds.some(build=>build.collections.length))
+            throw Error('Caller trace blocked: '+incomplete)
+        const graph=SourceOnly||incomplete&&!boundCallbacks?{methods:{},sites:[],paths:[]} : proofGraph(variants,inspectUncalled)
         if(SourceOnly)graph.sourceTargets=targets
         else if(incomplete)graph.incomplete=incomplete
         if(SourceOnly||incomplete){

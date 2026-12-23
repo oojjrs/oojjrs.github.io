@@ -83,6 +83,24 @@ class Entry {
 }`),/Indirect reference: Entry\.cs:7:.*Indirect reference: Entry\.cs:8:/)
 })
 
+test('known bound callbacks remain visible alongside unrelated unresolved calls without caching a guarantee',t=>{
+    const {root,result}=scenario(t,`
+using System;
+using System.Linq;
+class Filter { public bool Accept(int n) => n>0; }
+class Entry {
+    static bool Other(int n) => n>1;
+    static void Main() {
+        var filter=new Filter();
+        new[]{ 1 }.Any(filter.Accept);
+        Func<int,bool> later=Other;
+    }
+}`)
+    assert.match(result.evidence.incomplete,/Indirect reference/)
+    assert.ok(result.evidence.sites.some(site=>site.Call.startsWith('filter.Accept [conditional synchronous callback')))
+    noCache(root,result)
+})
+
 test('all caller combinations survive beyond 128 paths, including the upstream checks',t=>{
     const source=[
         'class Entry {',
@@ -149,7 +167,7 @@ test('path explosion fails closed even when the underlying graph is small',t=>{
     assert.throws(()=>scenario(t,body.join('\n')),/Caller traversal budget exceeded/)
 })
 
-test('a bound projection runs through ToArray but cannot escape or change receivers',t=>{
+test('a bound projection on either receiver runs through ToArray but cannot escape',t=>{
     const body=`
 using System.Linq;
 class Entry {
@@ -162,5 +180,10 @@ class Entry {
     const route=evidence.paths[check('Entry.Map(int)').paths[0]].route
     assert.match(evidence.sites[route.at(-1)].Call,/Map .*conditional synchronous callback via Enumerable.ToArray/)
     assert.throws(()=>scenario(t,body.replace('.ToArray()','')),/Indirect reference/)
-    assert.throws(()=>scenario(t,body.replace('Select(Map)','Select(new Entry().Map)')),/Indirect reference/)
+    const other=body.replace('Select(Map)','Select(new Entry().Map)')
+    const bound=scenario(t,other)
+    const {sites,paths}=bound.result.evidence
+    const path=paths[bound.check('Entry.Map(int)').paths[0]]
+    assert.match(sites[path.route.at(-1)].Call,/new Entry\(\)\.Map .*conditional synchronous callback via Enumerable.ToArray/)
+    assert.throws(()=>scenario(t,other.replace('.ToArray()','')),/Indirect reference/)
 })
