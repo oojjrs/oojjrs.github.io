@@ -19,7 +19,7 @@ public sealed partial class Program
         public string[][]? ConditionalSymbols { get; init; }
     }
 
-    private sealed record Input(string[] Files, Dictionary<string, int[][]> Targets, Unit[]? Units, bool HasImplicitUsings, bool SourceOnly, bool Preview);
+    private sealed record Input(string[] Files, Dictionary<string, int[][]> Targets, Unit[]? Units, bool HasImplicitUsings, bool SourceOnly, bool Preview, string[]? PrefabFiles);
 
     private sealed record Method(string Name, string File, int Line, string Body, string Assembly)
     {
@@ -427,12 +427,13 @@ public sealed partial class Program
         }
 
         var responsibilities = Responsibilities(input, sources, types, names, GetModel);
+        var prefabFacts = PrefabFacts(input, sources, GetModel);
         if (input.Preview)
-            return new { responsibilities };
+            return new { responsibilities, prefabFacts };
 
         var consumers = TraceConsumers(storage, names, GetModel);
         if (input.SourceOnly)
-            return new { conversions, presentation, collections, consumers, responsibilities };
+            return new { conversions, presentation, prefabFacts, collections, consumers, responsibilities };
 
         var subscriptions = new Subscriptions(this, names, GetModel, pendingMethods);
         foreach (var changed in pendingMethods.ToArray())
@@ -708,6 +709,6 @@ public sealed partial class Program
             if (tree.GetRoot().ContainsDirectives)
                 CheckInactive(tree, otherTrees[tree.FilePath], input);
         }
-        return new { conversions, presentation, collections, consumers, responsibilities, calls, boundaries, subscriptions = subscriptions.Links, boundCallbacks = callbackTrace.HasBoundCallback, targets = _targets, methods = _methods, edges = _edges, entries = _entries, gaps = _gaps };
+        return new { conversions, presentation, prefabFacts, collections, consumers, responsibilities, calls, boundaries, subscriptions = subscriptions.Links, boundCallbacks = callbackTrace.HasBoundCallback, targets = _targets, methods = _methods, edges = _edges, entries = _entries, gaps = _gaps };
     }
 }

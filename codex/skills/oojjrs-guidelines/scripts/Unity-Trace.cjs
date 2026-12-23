@@ -7,7 +7,7 @@ const local=path.posix.join
 const owned=/^com\.oojjrs\.[\w.-]+$/
 const slash=s=>s.replaceAll('\\','/')
 
-function gitSources(root,entry){
+function gitSources(root,entry,withMetadata){
     const pkg=entry.version.match(/^https:\/\/github\.com\/oojjrs\/unity_([a-z][a-z0-9]*)\.git\?path=\/(Packages\/src|Assets)(?:#.*)?$/i)
     if(!pkg||!/^[a-f0-9]{40}$/.test(entry.hash))throw Error('Unsupported Git package source: '+entry.version)
     const parent=process.env.STYLE_REVIEW_SOURCES||path.parse(root).root
@@ -17,6 +17,10 @@ function gitSources(root,entry){
     for(const line of result.split('\0')){
         const match=line.match(/^100(?:644|755) blob ([a-f0-9]{40})\t(.+\.(?:cs|asmdef|asmref|asmdef\.meta))$/i)
         if(match)expected.set(match[2],match[1])
+        else if(withMetadata){
+            const meta=line.match(/^100(?:644|755) blob ([a-f0-9]{40})\t(.+\.cs\.meta)$/i)
+            if(meta)expected.set(meta[2],meta[1])
+        }
     }
     if(!expected.size)throw Error('Missing Git package contents: '+entry.hash)
     return {repo,index:expected}
@@ -46,18 +50,23 @@ function readBlobs(repo,index){
 function pinnedSources(root,folder,settings,projectSources,read,locked,direct){
     if(!folder||path.isAbsolute(folder)||folder.split('/').includes('..'))throw Error('Invalid source cache')
     const versions={}
-    const files=[...projectSources]
+    const files=[...projectSources],scriptGuids=new Map()
     const names=Object.keys(locked).filter(n=>owned.test(n)).sort()
     if(Object.keys(direct).some(n=>owned.test(n)&&!names.includes(n)))throw Error('Incomplete lock for owned packages')
     for(const name of names){
         const entry=locked[name]
         if(entry.source!=='git'||(entry.depth===0&&direct[name]!==entry.version))throw Error('Cannot verify locked source '+name)
-        const {repo,index}=gitSources(root,entry)
+        const {repo,index}=gitSources(root,entry,true)
         if(path.basename(repo).toLowerCase()!=='unity'+name.slice('com.oojjrs.'.length).toLowerCase())throw Error('Package repository mismatch: '+name)
         const sources=readBlobs(repo,index)
         const prefix=local(folder,name+'@'+entry.hash.slice(0,12))
         versions[name]={revision:entry.hash,folder:prefix}
         for(const [file,bytes] of sources){
+            if(/\.cs\.meta$/i.test(file)){
+                const guid=bytes.toString('utf8').match(/^guid:\s*([a-f\d]{32})\s*$/mi)?.[1]
+                if(guid)scriptGuids.set(local(prefix,file.slice(0,-5)),guid.toLowerCase())
+                continue
+            }
             if(!/\.cs$/i.test(file))continue
             if(file.split('/').some(s=>!s||s==='.'||s==='..'||/[\\:]/.test(s)))throw Error('Invalid locked source path')
             const relative=local(prefix,file)
@@ -76,7 +85,7 @@ function pinnedSources(root,folder,settings,projectSources,read,locked,direct){
             files.push(relative)
         }
     }
-    return {units:[{Name:settings.name,Files:files}],context:{sourceOnly:true,versions}}
+    return {units:[{Name:settings.name,Files:files}],scriptGuids,context:{sourceOnly:true,versions}}
 }
 
 function resolveUnity(root,assets,base,settings,read,track,projectSources,edits,cache){

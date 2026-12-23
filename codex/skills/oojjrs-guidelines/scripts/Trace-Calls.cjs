@@ -11,7 +11,8 @@ const source=path.join(tool,'Program.cs')
 const project=path.join(tool,'CallTrace.csproj')
 const {resolveUnity}=require('./Unity-Trace.cjs')
 const sources=require('./Review-Sources.cjs')
-const version=digest([__filename,require.resolve('./Review-Code.cjs'),require.resolve('./Review-Origins.cjs'),require.resolve('./Review-Design.cjs'),require.resolve('./Review-Evidence.cjs'),require.resolve('./Review-Sources.cjs'),require.resolve('./Review-Lookup.cjs'),require.resolve('./Unity-Trace.cjs'),source,path.join(tool,'Dispatch.cs'),path.join(tool,'ReviewFacts.cs'),path.join(tool,'Conversions.cs'),path.join(tool,'Presentation.cs'),path.join(tool,'Subscriptions.cs'),path.join(tool,'Consumers.cs'),path.join(tool,'Responsibilities.cs'),project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
+const prefabs=require('./Trace-Prefabs.cjs')
+const version=digest([__filename,require.resolve('./Trace-Prefabs.cjs'),require.resolve('./Prefab-Yaml.cjs'),path.join(tool,'PrefabFacts.cs'),require.resolve('./Review-Code.cjs'),require.resolve('./Review-Origins.cjs'),require.resolve('./Review-Design.cjs'),require.resolve('./Review-Evidence.cjs'),require.resolve('./Review-Sources.cjs'),require.resolve('./Review-Lookup.cjs'),require.resolve('./Unity-Trace.cjs'),source,path.join(tool,'Dispatch.cs'),path.join(tool,'ReviewFacts.cs'),path.join(tool,'Conversions.cs'),path.join(tool,'Presentation.cs'),path.join(tool,'Subscriptions.cs'),path.join(tool,'Consumers.cs'),path.join(tool,'Responsibilities.cs'),project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
 
 function inventory(root,changed,cache,projectRoot){
     const temporary=path.resolve(root,'$Trash')
@@ -143,7 +144,9 @@ function inventory(root,changed,cache,projectRoot){
         const projectSources=packageTarget?null:[...files.keys()].filter(f=>/\.cs$/i.test(f))
         unity=resolveUnity(root,assets,base,settings,read,track,projectSources,new Set(names),path.relative(root,cache).replaceAll('\\','/'))
     }
-    return {root,files,unity,implicitUsings,projectConfiguration,signature:digest(JSON.stringify([root,unity?.context,...files]))}
+    const scriptFiles=unity?unity.units.flatMap(u=>u.Files):[...files.keys()].filter(f=>/\.cs$/i.test(f))
+    const prefabIndex=prefabs.scan(root,assets||folder,scriptFiles,new Set(names),read,unity?.scriptGuids)
+    return {root,files,unity,implicitUsings,projectConfiguration,prefabIndex,signature:digest(JSON.stringify([root,unity?.context,...files]))}
 }
 function proofGraph(variants,inspectUncalled){
     const methods={},paths=new Map(),sites=[],ids=new Map(),collections=new Map()
@@ -277,14 +280,20 @@ function analyze(home,snapshot,targets,Preview,inspectUncalled){
         execFileSync('dotnet',['build',project,'-c','Release','--disable-build-servers','--artifacts-path',output,'--nologo','-p:NuGetAudit=false','-p:ImportDirectoryBuildProps=false','-p:ImportDirectoryBuildTargets=false'],{...options,env,cwd:tool})
         const SourceOnly=!!snapshot.unity?.context.sourceOnly
         const Files=SourceOnly?snapshot.unity.units.flatMap(unit=>unit.Files):[...snapshot.files.keys()].filter(f=>/\.cs$/i.test(f))
-        const input=JSON.stringify({Files,Targets:targets,Units:SourceOnly?null:snapshot.unity?.units,HasImplicitUsings:snapshot.implicitUsings,SourceOnly,Preview})
+        const input=JSON.stringify({Files,Targets:targets,PrefabFiles:snapshot.prefabIndex?.files,Units:SourceOnly?null:snapshot.unity?.units,HasImplicitUsings:snapshot.implicitUsings,SourceOnly,Preview})
         const variants=JSON.parse(execFileSync('dotnet',[path.join(output,'bin','CallTrace','release','CallTrace.dll')],{...options,env,cwd:snapshot.root,input}))
         const responsibilities=variants.normal.responsibilities
         if(variants.unity&&JSON.stringify(variants.unity.responsibilities)!==JSON.stringify(responsibilities))
             for(const fact of variants.unity.responsibilities)
                 if(!responsibilities.some(r=>JSON.stringify(r)===JSON.stringify(fact)))responsibilities.push({...fact,editor:true})
-        if(Preview)return responsibilities
         const builds=Object.values(variants).filter(Boolean)
+        const prefabsFound=builds.map(v=>prefabs.inspect(snapshot.prefabIndex,v.prefabFacts)).filter(Boolean)
+        const wiring=prefabsFound[0]
+        for(const other of prefabsFound.slice(1))
+            for(const key of ['checks','bindings','routes'])
+                for(const item of other[key])
+                    if(!wiring[key].some(x=>JSON.stringify(x)===JSON.stringify(item)))wiring[key].push(item)
+        if(Preview)return {responsibilities,prefabs:wiring}
         const gaps=[...new Set(builds.flatMap(build=>build.gaps||[]))]
         const incomplete=gaps.length?gaps.slice(0,5).join(', '):null
         const boundCallbacks=builds.some(build=>build.boundCallbacks)
@@ -310,6 +319,7 @@ function analyze(home,snapshot,targets,Preview,inspectUncalled){
             }
             if(facts.size)graph[name]=[...facts.values()]
         }
+        if(wiring)graph.prefabs=wiring
         graph.responsibilities=responsibilities
         graph.consumers=variants.normal.consumers
         if(variants.unity&&JSON.stringify(variants.unity.consumers)!==JSON.stringify(graph.consumers))
@@ -318,17 +328,20 @@ function analyze(home,snapshot,targets,Preview,inspectUncalled){
         return graph
     }finally{fs.rmSync(output,{recursive:true,force:true})}
 }
-function preview(home,root,dir,files,projectRoot){
+function plan(home,root,dir,files,projectRoot){
     const changed=files.filter(f=>/\.cs$/i.test(f)).map(f=>path.resolve(root,f))
-    if(!changed.length)return []
+    if(!changed.length)return {responsibilities:[]}
     const snapshot=inventory(root,changed,path.join(dir,'locked'),projectRoot)
     const targets=Object.fromEntries(changed.map(f=>[path.relative(snapshot.root,f).replaceAll('\\','/'),[[1,2147483647]]]))
     return analyze(home,snapshot,targets,true)
 }
+function preview(...args){
+    return plan(...args).responsibilities
+}
 function forReview(trace,context,diff){
     if(!trace)return
     const {guarantees,sites,subscriptions,paths,unity,responsibilities,consumers,editorConsumers}=trace
-    const graph=trace.evidence||{guarantees,sites,subscriptions,paths,unity,responsibilities,consumers,editorConsumers}
+    const graph=trace.evidence||{guarantees,sites,subscriptions,paths,unity,responsibilities,consumers,editorConsumers,prefabs:trace.prefabs}
     const result={...graph}
     if(graph.methods&&Object.keys(graph.methods).length){
         const supplied=new Map((context||[]).filter(s=>!s.partial).map(s=>[s.file,s.source]))
@@ -459,10 +472,10 @@ function remember(home,trace,verdict){
     if(evidence.sites.some(s=>s.conditionalSymbols)||evidence.paths.some(p=>p.noSourceCaller||p.boundaries.some(b=>b.conditionalSymbols)))return
     const guarantees=Object.entries(required(trace)).map(([id,target])=>({...target,reason:verdict.resolutions[id].reason}))
     const sourceFiles=[...new Set(Object.values(evidence.methods).map(m=>m.File))]
-    const record={...identity,guarantees,sourceFiles,projectConfiguration:evidence.projectConfiguration,conversions:evidence.conversions,presentation:evidence.presentation,collections:evidence.collections,responsibilities:evidence.responsibilities,consumers:evidence.consumers,editorConsumers:evidence.editorConsumers,sites:evidence.sites,subscriptions:evidence.subscriptions,paths:evidence.paths,source:verdict.source,unity:evidence.unity}
+    const record={...identity,guarantees,sourceFiles,prefabs:evidence.prefabs,projectConfiguration:evidence.projectConfiguration,conversions:evidence.conversions,presentation:evidence.presentation,collections:evidence.collections,responsibilities:evidence.responsibilities,consumers:evidence.consumers,editorConsumers:evidence.editorConsumers,sites:evidence.sites,subscriptions:evidence.subscriptions,paths:evidence.paths,source:verdict.source,unity:evidence.unity}
     if(!withinBudget(record))return
     const db=database(home)
     try{db.prepare('insert or replace into approved values(?,?)').run(trace.key,JSON.stringify(record))}
     finally{db.close()}
 }
-module.exports={preview,prepare,required,remember,ranges,forReview}
+module.exports={plan,preview,prepare,required,remember,ranges,forReview}

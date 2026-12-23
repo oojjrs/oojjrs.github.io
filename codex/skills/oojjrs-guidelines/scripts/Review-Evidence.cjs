@@ -1,8 +1,9 @@
 'use strict'
+const prefabs=require('./Trace-Prefabs.cjs')
 
 function checks(trace){
     const graph=trace?.evidence||trace
-    const result={}
+    const result=prefabs.checks(trace)
     for(const [i,fact] of (graph?.conversions||[]).entries())
         result['contract#parse#'+i]=fact
     const groups=new Map()
@@ -63,6 +64,7 @@ function comment(key,item){
 }
 
 function enforce(data,resolutions,findings,deferred){
+    prefabs.enforce(data,resolutions,findings,deferred,cited)
     for(const [key,item] of Object.entries(data.required)){
         if(!/^contract#(parse|screen)#/.test(key))continue
         const answer=resolutions[key]||{}
@@ -82,6 +84,7 @@ function enforce(data,resolutions,findings,deferred){
 }
 
 const instructions=[
+    prefabs.instructions,
     'For EVERY contract#parse# key, also give input ("guaranteed", "unguarded", "unknown") and failure ("handled", "intentional", "escapes", "unknown"). Inspect the precise string source, checks on every caller and exceptions caught before and around this conversion. A service exception handler does not catch a format error. If the source is writable with no enforced format and there is no guard, use unguarded. Lack of a requirement to accept invalid text does not establish input validity or authorized fail-fast behavior. Treat a string to enum to string round trip separately from a typed input. Serialization identifies a ToString use, not proof of intent.',
     'Unguarded input with an escaping parse exception requires a finding. A demonstrated upstream invariant, applicable handler or explicit fail-fast contract can clear it. For contract#screen# bound Net calls to concrete UI require a finding. Only a designated initial subscription root can justify activation "initial" for panels. For any exemption or pre_existing on these keys include proof:{file,line} using a real project-relative source path and integer line, and explain the controlling evidence. Leave missing evidence unresolved. Do not assume a caller guarantee, an intent to crash or a presentation exemption.',
     'Put the literal marker [contract#parse#N] or [contract#screen#N] with its actual index in each corresponding native finding. Group the same calls within one key. Report other findings as usual.'

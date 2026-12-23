@@ -15,6 +15,7 @@
     <Compile Include="Subscriptions.cs" />
     <Compile Include="Conversions.cs" />
     <Compile Include="Presentation.cs" />
+    <Compile Include="PrefabFacts.cs" />
     <Reference Include="Microsoft.CodeAnalysis" HintPath="$(MSBuildSDKsPath)/../Roslyn/bincore/Microsoft.CodeAnalysis.dll" />
     <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(MSBuildSDKsPath)/../Roslyn/bincore/Microsoft.CodeAnalysis.CSharp.dll" />
   </ItemGroup>
