@@ -20,12 +20,24 @@ function scopeFor(files,scopes){
 }
 
 function includeContracts(files,studies,guide,topics,units,compare,context){
-    if((guide.scope||'').split(',').some(scope=>/^(?:code|unity)\/library(?:\/|$)/.test(scope)))return
-    const paths=files.filter(f=>/\.cs$/i.test(f)&&!/(^|\/)(?:Packages|Library|Plugins)\//i.test(f))
+    const library=(guide.scope||'').split(',').some(scope=>/^(?:code|unity)\/library(?:\/|$)/.test(scope))
+    const paths=files.filter(f=>/\.cs$/i.test(f)&&(library||!/(^|\/)(?:Packages|Library|Plugins)\//i.test(f)))
     if(!paths.length)return
+    const layers=guide.rules.some(r=>r.topic==='architecture.layers')
+    if(layers){
+        topics.add('architecture.layers')
+        compare.layerDirection='사용자 쪽 하위에서 코어 쪽 상위로 요청하는 경로와, 상태 소유자가 결과를 발행하고 하위가 구독해 반영하는 경로를 각각 확인한다. 상위가 하위 구현을 알고 표현을 지시하는지 본다. 구독 콜백 실행이나 같은 책임 안의 함수 공유·분리 자체는 위반이 아니다.'
+    }
+    if(library)return
     const names=paths.map(f=>f.split('/').at(-1).slice(0,-3))
     const matches=pattern=>names.some(name=>pattern.test(name))
     const client=paths.some(f=>!/(^|\/)Server\//i.test(f))
+    if(layers&&client){
+        units.add('pattern.2')
+        units.add('pattern.4')
+        units.add('hub.client.boundary')
+        compare.presentation='성공과 실패 각각에서 화면 전환과 안내창 표시를 누가 결정하는가? Net 등 처리 주체가 하위 화면을 직접 제어하면 기존 예제와 같아도 지적한다. 표시 요구와 호출 주체를 구별한다. 하위의 구독 처리와 최초 구독을 위한 지정 화면 진입은 구분하고 실제 근거를 확인한다.'
+    }
     const login=[...names,...studies.map(s=>s.operation||''),context||''].some(name=>
         /로그인|\b(?:log[ -]?(?:in|on)|sign[ -]?in)\b/i.test(name.replace(/([a-z])([A-Z])/g,'$1 $2').replaceAll('_',' ')))
     const manager=matches(/(?:Manager|Record)(?:\.|$)/)||studies.some(s=>s.operation==='Upsert')
@@ -98,6 +110,8 @@ function focus(files,examples,guide,context){
     const rules=guide.rules.filter(r=>topics.has(r.topic)||excluded.has(r.event))
         .map(({event,topic,label,condition})=>({event,topic,label,condition}))
     const passages=guide.passages.filter(r=>units.has(r.id)).map(({id,path,start,body})=>({id,path,start,body}))
+    const boundary=guide.references?.find(r=>r.id==='hub.client.boundary')
+    if(boundary&&units.has(boundary.id))passages.push(boundary)
     return {rules,passages,compare}
 }
 
@@ -158,6 +172,7 @@ function missing(data,resolutions){
 
 const instructions=[
     'Use focus for the current rules and compare them with the actual references. excludedTopics and notEvidenceFor limit what a reference supports. A collection mutation in an old example is not permission to expose mutable state. Distinguish confirmed rules, design comparisons, code conventions and actual bugs.',
+    'For layerDirection and presentation follow the actual request, state owner, notification and subscriber. Check both successful and failed outcomes even when they share callbacks. Report each new reverse dependency with the changed calls and lines, including copies of legacy exceptions. A requested screen transition does not assign its execution to the network layer. Distinguish subscription callbacks, designated first activation and presentation-owned actions. Do not prescribe helper count or names based only on a peer.',
     'Check recordRefresh against the existing-Id branch and its secondary indexes. Distinguish the Manager contract from reachable state changes. For identityLocation and identityCommit check the same installation started from another working directory and interruption before persistence completes. For responseSuccess trace the source of success separately from payload count, batching and reset. If a check has no corresponding operation, explain why it does not apply and do not demand a new feature. Never infer reachability from the check itself.',
     'For each contract#intent# key inspect the actual declarations and calls. Check queue mutations independently of buffer ownership. Separate request setup, termination of a one-shot subscription, notification filtering and authoritative lookup. A different setup location alone is not a violation if it follows the applicable Command rule. A persistent listener is not automatically one-shot. Cite actual members and lines. If sources disagree, explain which contract controls or defer the issue. Never promote an example into a global rule.',
     'Use origins.files (post-change ranges) and origins.sites (indexes into trace.sites). New or changed calls, producers, consumers, tests and return dependencies within this task show actual behavior only. Never use them to justify the design, even across files. An unknown origin cannot establish a prior obligation. An unchanged caller can establish a constraint only if it required this behavior before the change. Apply the same distinction when checking implicit or indirect usage and source-only reviews.',

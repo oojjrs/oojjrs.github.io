@@ -99,6 +99,33 @@ test('record refresh, durable identity, first write and success have independent
     }
 })
 
+test('layer ownership follows the active rule from planning to review even without a matching example',()=>{
+    const rules=[{topic:'architecture.layers',label:'request up'}]
+    const references=[{id:'hub.client.boundary',status:'draft',body:'legacy coupling'}]
+    const guide={rules,references,passages:[{id:'pattern.2'},{id:'pattern.4'}],scope:'code/csharp'}
+    const files=['Client/Session.cs']
+    const plan=design.focus(files,[],guide)
+    assert.equal(plan.rules[0].label,'request up')
+    assert.deepEqual(plan.passages.map(p=>p.id),['pattern.2','pattern.4','hub.client.boundary'])
+    assert.equal(plan.passages[2].status,'draft')
+    const required=design.obligations(design.focus(files,[],guide,''))
+    const direction='contract#intent#layerDirection'
+    const presentation='contract#intent#presentation'
+    assert.equal(required[direction].check,plan.compare.layerDirection)
+    assert.equal(required[presentation].check,plan.compare.presentation)
+    const answer={[direction]:{result:'false_positive',reason:'Publisher and listener'}}
+    assert.ok(design.missing({required},answer)[0].startsWith(presentation))
+    answer[presentation]={result:'finding',reason:'Session.cs:15'}
+    assert.deepEqual(design.missing({required},answer),[])
+    const server=design.focus(['Server/Session.cs'],[],guide)
+    assert.ok(server.compare.layerDirection)
+    assert.equal(server.compare.presentation,undefined)
+    const library=design.focus(['Packages/Owned/Session.cs'],[],{...guide,scope:'unity/library'})
+    assert.ok(library.compare.layerDirection)
+    assert.equal(library.compare.presentation,undefined)
+    assert.deepEqual(design.focus(['Plugins/A.cs'],[],guide).compare,{})
+})
+
 test('only applicable first-party contracts follow planned files and later additions',()=>{
     const plan=(files,scope)=>Object.keys(design.focus(files,[],{scope,rules:[],passages:[]}).compare)
     assert.deepEqual(plan(['Entity/TileManager.cs']),['recordRefresh'])
