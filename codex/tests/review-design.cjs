@@ -151,6 +151,30 @@ test('entity boundaries apply to shared and private state before implementation 
     assert.deepEqual(design.focus(['Client/Local.cs'],[],{...guide,rules:[]}).compare,{})
 })
 
+test('C# file boundaries, Boolean properties and member order each require a review decision',()=>{
+    const rules=['layout.role','member.order','naming.declaration'].map((topic,event)=>({event,topic}))
+    const passages=[11,12,17,18,29,30,31,34,37].map(n=>({id:'cs.'+n}))
+    const guide={scope:'code/csharp',rules,passages}
+    const files=['Client/Settings.cs']
+    const plan=design.focus(files,[],guide)
+    assert.deepEqual(plan.rules.map(r=>r.topic),rules.map(r=>r.topic))
+    assert.deepEqual(plan.passages.map(p=>p.id),passages.map(p=>p.id))
+    const required=design.obligations(design.focus([...files,'Client/Item.cs'],[],guide,''))
+    const answers={}
+    for(const topic of ['typeFiles','booleanProperty','memberOrder']){
+        const key='contract#intent#'+topic
+        assert.ok(plan.compare[topic])
+        assert.equal(required[key].check,plan.compare[topic])
+        answers[key]={result:'false_positive',reason:'Settings.cs:5'}
+    }
+    assert.deepEqual(design.missing({required},answers),[])
+    for(const key of Object.keys(answers))
+        assert.ok(design.missing({required},{...answers,[key]:undefined}).some(e=>e.startsWith(key)))
+    assert.deepEqual(design.focus(['Assets/Settings.prefab','Assets/Plugins/Vendor.cs'],[],guide).compare,{})
+    assert.deepEqual(design.focus(['Packages/Owned/Settings.cs'],[],{...guide,scope:'code/library'}).compare,plan.compare)
+    assert.deepEqual(Object.keys(design.focus(files,[],{...guide,rules:rules.slice(2)}).compare),['booleanProperty'])
+})
+
 test('only applicable first-party contracts follow planned files and later additions',()=>{
     const plan=(files,scope)=>Object.keys(design.focus(files,[],{scope,rules:[],passages:[]}).compare)
     assert.deepEqual(plan(['Entity/TileManager.cs']),['recordRefresh'])

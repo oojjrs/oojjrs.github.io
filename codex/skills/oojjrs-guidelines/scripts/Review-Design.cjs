@@ -23,6 +23,19 @@ function includeContracts(files,studies,guide,topics,units,compare,context){
     const library=(guide.scope||'').split(',').some(scope=>/^(?:code|unity)\/library(?:\/|$)/.test(scope))
     const paths=files.filter(f=>/\.cs$/i.test(f)&&(library||!/(^|\/)(?:Packages|Library|Plugins)\//i.test(f)))
     if(!paths.length)return
+    if(guide.rules.some(r=>r.topic==='layout.role')){
+        topics.add('layout.role')
+        topics.add('member.order')
+        for(const id of ['cs.17','cs.18','cs.29','cs.30','cs.31','cs.34','cs.37'])units.add(id)
+        compare.typeFiles='독립된 최상위 클래스·구조체·열거형은 각각 대표 선언과 같은 이름의 파일에 둔다. record와 record struct도 포함한다. 중첩 타입은 제외하고 partial 분할은 기존 파일 명명 규칙을 따른다.'
+        compare.memberOrder='멤버 종류와 static·상속·로컬 등 지침의 그룹을 먼저 정하고 같은 그룹 안에서 최종 이름순으로 배치한다. 접근 권한으로 나누지 않는다. 같은 그룹의 자동 속성과 계산 속성도 함께 정렬한다.'
+    }
+    if(guide.rules.some(r=>r.topic==='naming.declaration')){
+        topics.add('naming.declaration')
+        units.add('cs.11')
+        units.add('cs.12')
+        compare.booleanProperty='bool 속성이 상태를 묻는다면 Is로 시작한다. 보유 여부는 Has, 행동 가능 여부는 Can과 구별한다. 필드나 외부 계약이 이름을 정한 선언에는 이 기준으로 개명을 요구하지 않는다.'
+    }
     const entity=guide.rules.find(r=>r.topic==='entity.unit')
     if(entity){
         topics.add(entity.topic)
