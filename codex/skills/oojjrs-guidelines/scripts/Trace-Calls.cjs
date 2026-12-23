@@ -11,7 +11,7 @@ const source=path.join(tool,'Program.cs')
 const project=path.join(tool,'CallTrace.csproj')
 const {resolveUnity}=require('./Unity-Trace.cjs')
 const sources=require('./Review-Sources.cjs')
-const version=digest([__filename,require.resolve('./Review-Code.cjs'),require.resolve('./Review-Origins.cjs'),require.resolve('./Review-Design.cjs'),require.resolve('./Review-Sources.cjs'),require.resolve('./Review-Lookup.cjs'),require.resolve('./Unity-Trace.cjs'),source,path.join(tool,'Dispatch.cs'),path.join(tool,'ReviewFacts.cs'),path.join(tool,'Subscriptions.cs'),path.join(tool,'Consumers.cs'),path.join(tool,'Responsibilities.cs'),project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
+const version=digest([__filename,require.resolve('./Review-Code.cjs'),require.resolve('./Review-Origins.cjs'),require.resolve('./Review-Design.cjs'),require.resolve('./Review-Evidence.cjs'),require.resolve('./Review-Sources.cjs'),require.resolve('./Review-Lookup.cjs'),require.resolve('./Unity-Trace.cjs'),source,path.join(tool,'Dispatch.cs'),path.join(tool,'ReviewFacts.cs'),path.join(tool,'Conversions.cs'),path.join(tool,'Presentation.cs'),path.join(tool,'Subscriptions.cs'),path.join(tool,'Consumers.cs'),path.join(tool,'Responsibilities.cs'),project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
 
 function inventory(root,changed,cache,projectRoot){
     const temporary=path.resolve(root,'$Trash')
@@ -299,6 +299,17 @@ function analyze(home,snapshot,targets,Preview,inspectUncalled){
             graph.collections=[...changes.values()]
         }
         if(snapshot.projectConfiguration)graph.projectConfiguration=snapshot.projectConfiguration
+        for(const name of ['conversions','presentation']){
+            const facts=new Map()
+            for(const [build,variant] of Object.entries(variants)){
+                for(const fact of variant?.[name]||[]){
+                    const key=JSON.stringify(fact)
+                    if(!facts.has(key))facts.set(key,{...fact,builds:[]})
+                    facts.get(key).builds.push(build)
+                }
+            }
+            if(facts.size)graph[name]=[...facts.values()]
+        }
         graph.responsibilities=responsibilities
         graph.consumers=variants.normal.consumers
         if(variants.unity&&JSON.stringify(variants.unity.consumers)!==JSON.stringify(graph.consumers))
@@ -448,7 +459,7 @@ function remember(home,trace,verdict){
     if(evidence.sites.some(s=>s.conditionalSymbols)||evidence.paths.some(p=>p.noSourceCaller||p.boundaries.some(b=>b.conditionalSymbols)))return
     const guarantees=Object.entries(required(trace)).map(([id,target])=>({...target,reason:verdict.resolutions[id].reason}))
     const sourceFiles=[...new Set(Object.values(evidence.methods).map(m=>m.File))]
-    const record={...identity,guarantees,sourceFiles,projectConfiguration:evidence.projectConfiguration,collections:evidence.collections,responsibilities:evidence.responsibilities,consumers:evidence.consumers,editorConsumers:evidence.editorConsumers,sites:evidence.sites,subscriptions:evidence.subscriptions,paths:evidence.paths,source:verdict.source,unity:evidence.unity}
+    const record={...identity,guarantees,sourceFiles,projectConfiguration:evidence.projectConfiguration,conversions:evidence.conversions,presentation:evidence.presentation,collections:evidence.collections,responsibilities:evidence.responsibilities,consumers:evidence.consumers,editorConsumers:evidence.editorConsumers,sites:evidence.sites,subscriptions:evidence.subscriptions,paths:evidence.paths,source:verdict.source,unity:evidence.unity}
     if(!withinBudget(record))return
     const db=database(home)
     try{db.prepare('insert or replace into approved values(?,?)').run(trace.key,JSON.stringify(record))}

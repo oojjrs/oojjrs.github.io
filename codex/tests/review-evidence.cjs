@@ -1,0 +1,80 @@
+'use strict'
+const assert=require('node:assert/strict')
+const {test}=require('node:test')
+const {verdict}=require('../skills/oojjrs-guidelines/scripts/Review-Code.cjs')
+const evidence=require('../skills/oojjrs-guidelines/scripts/Review-Evidence.cjs')
+
+const parse='contract#parse#0'
+const site={File:'Request.cs',Line:8}
+const trace={evidence:{
+    conversions:[{...site,Input:'Settings.Mode',Method:'System.Enum.Parse<Mode>(string)',Serialization:'Send.cs:9:80'}],
+    presentation:[{...site,Line:11,Target:'Hub.Ui.Panel.Menu.SetActive'},{...site,Line:12,Target:'Hub.Ui.Panel.Room.SetActiveSafety'},
+        {...site,Line:15,Target:'Hub.Ui.Asker.OpenOk'}]
+}}
+const required=evidence.checks(trace)
+const proof={file:'Caller.cs',line:1}
+const data={trace,required,sources:[{file:proof.file,source:'Mode.TryParse(value, out var mode);'}]}
+function decide(packet,resolutions,decision,extra){
+    const summary={round:'r',evidence:'review',blockers:[],resolutions,decision}
+    return verdict({thread:'t',hash:'h',answer:JSON.stringify(summary)+'\n'+extra},'r',packet)
+}
+
+test('same unguarded conversion and direct UI calls override a pass or dismissed comparisons',()=>{
+    const results=['finding','false_positive','pre_existing'].map(result=>{
+        const resolutions=Object.fromEntries(Object.keys(required).map(k=>[k,{result,reason:'checked'}]))
+        Object.assign(resolutions[parse],{input:'unguarded',failure:'escapes'})
+        return decide(data,resolutions,'pass','')
+    })
+    for(const r of results){
+        assert.equal(r.decision,'changes')
+        assert.equal(r.findings.length,3)
+        assert.deepEqual(r.findings,results[0].findings)
+        assert.match(r.findings[0],/Request.cs:8/)
+        assert.match(r.findings[1],/11, 12/)
+        assert.match(r.findings[2],/OpenOk/)
+        assert.ok(Object.values(r.resolutions).every(x=>x.result==='finding'))
+    }
+})
+
+test('a proven invariant or handler clears the parse check, missing evidence cannot pass',()=>{
+    const packet={...data,required:{[parse]:required[parse]}}
+    const run=answer=>decide(packet,{[parse]:{reason:'evidence',result:'false_positive',...answer}},'pass','')
+    assert.equal(run({input:'guaranteed',failure:'escapes',proof}).decision,'pass')
+    assert.equal(run({input:'unguarded',failure:'handled',proof}).decision,'pass')
+    assert.equal(run({input:'guaranteed',failure:'escapes'}).decision,'blocked')
+    assert.equal(run({input:'unknown',failure:'unknown'}).decision,'blocked')
+    assert.equal(run({input:'unguarded',failure:'intentional',proof:{...proof,line:95}}).decision,'blocked')
+    assert.equal(run({}).decision,'blocked')
+})
+
+test('a native finding is retained once, without suppressing other direct UI calls',()=>{
+    const resolutions=Object.fromEntries(Object.keys(required).map(k=>[k,{result:'finding',reason:'checked'}]))
+    Object.assign(resolutions[parse],{input:'unguarded',failure:'escapes'})
+    const decision=decide(data,resolutions,'changes','- [P2] [contract#parse#0] format failure — Request.cs:8')
+    assert.equal(decision.findings.length,3)
+    assert.match(decision.findings[0],/format failure/)
+    assert.ok(!decision.findings[0].includes('[contract#'))
+})
+
+test('a verified source lookup can support an exemption and missing evidence preserves other findings',()=>{
+    const packet={...data,required:{[parse]:required[parse]},sources:[{file:'Caller.cs',partial:true}]}
+    const guarded={input:'guaranteed',failure:'escapes',reason:'verified in caller',result:'false_positive',proof}
+    const summary={round:'r',evidence:'checked',blockers:[],resolutions:{[parse]:guarded},decision:'pass'}
+    const lookup={file:'Caller.cs',startLine:1,endLine:12}
+    const response={thread:'t',hash:'h',answer:JSON.stringify(summary),lookups:[lookup]}
+    assert.equal(verdict(response,'r',packet).decision,'pass')
+    const blocked=decide(packet,{[parse]:guarded},'changes','- [P1] unrelated failure')
+    assert.equal(blocked.decision,'blocked')
+    assert.equal(blocked.findings.length,1)
+    assert.equal(blocked.resolutions[parse].result,'unresolved')
+})
+
+test('the changed line itself cannot excuse the same new defect as pre-existing',()=>{
+    const current={...site,File:'Caller.cs',Line:1}
+    const packet={...data,required:{[parse]:current},origins:{files:[{file:'Caller.cs',kind:'modified',ranges:[[1,2]]}]}}
+    const answer={input:'unguarded',failure:'escapes',result:'pre_existing',reason:'unchanged',proof}
+    assert.equal(decide(packet,{[parse]:answer},'pass','').decision,'changes')
+})
+test('reused trace evidence still requires the same decisions',()=>{
+    assert.deepEqual(evidence.checks({...trace.evidence,guarantees:[]}),required)
+})

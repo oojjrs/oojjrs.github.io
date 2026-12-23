@@ -378,6 +378,8 @@ public sealed partial class Program
         }
 
         var collections = new HashSet<CollectionChange>();
+        var conversions = new List<Conversion>();
+        var presentation = new List<Presentation>();
         var storage = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         var names = new Dictionary<string, List<SyntaxNode>>();
         var callbackTrace = new CallbackTrace(names, GetModel);
@@ -391,6 +393,14 @@ public sealed partial class Program
             {
                 if ((ranges != null) && IsChanged(node, ranges))
                 {
+                    if ((input.Preview == false) && (node is InvocationExpressionSyntax call))
+                    {
+                        var model = GetModel(tree);
+                        if (EnumConversion(model, call, GetModel) is { } conversion)
+                            conversions.Add(conversion);
+                        if (DirectPresentation(model, call) is { } action)
+                            presentation.Add(action);
+                    }
                     if (IsCallable(node))
                     {
                         _targets.Add(GetKey(node));
@@ -422,7 +432,7 @@ public sealed partial class Program
 
         var consumers = TraceConsumers(storage, names, GetModel);
         if (input.SourceOnly)
-            return new { collections, consumers, responsibilities };
+            return new { conversions, presentation, collections, consumers, responsibilities };
 
         var subscriptions = new Subscriptions(this, names, GetModel, pendingMethods);
         foreach (var changed in pendingMethods.ToArray())
@@ -698,6 +708,6 @@ public sealed partial class Program
             if (tree.GetRoot().ContainsDirectives)
                 CheckInactive(tree, otherTrees[tree.FilePath], input);
         }
-        return new { collections, consumers, responsibilities, calls, boundaries, subscriptions = subscriptions.Links, boundCallbacks = callbackTrace.HasBoundCallback, targets = _targets, methods = _methods, edges = _edges, entries = _entries, gaps = _gaps };
+        return new { conversions, presentation, collections, consumers, responsibilities, calls, boundaries, subscriptions = subscriptions.Links, boundCallbacks = callbackTrace.HasBoundCallback, targets = _targets, methods = _methods, edges = _edges, entries = _entries, gaps = _gaps };
     }
 }

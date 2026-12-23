@@ -28,6 +28,41 @@ function noCache(root,result){
     assert.equal(fs.existsSync(path.join(root,'trace-cache.sqlite')),false)
 }
 
+test('review facts bind enum conversions and direct presentation to the actual symbols',t=>{
+    const {result}=scenario(t,`
+using System;
+using SystemEnum = System.Enum;
+enum Mode { One, Two }
+static class Other { public static string Parse(string raw) => raw; }
+static class Hub {
+    public static class Ui {
+        public static class Asker { public static void OpenOk(int id) {} }
+        public static class Panel { public static Widget Entry { get; } = new(); }
+        public static void Refresh() { Panel.Entry.SetActive(true); }
+    }
+    public static class Net {
+        public static string Wire(Mode mode) => mode.ToString();
+        public static string Create(string text) => Wire(SystemEnum.Parse<Mode>(text));
+        public static void Receive(string text) {
+            Other.Parse(text);
+            SystemEnum.TryParse<Mode>(text, out _);
+            SystemEnum.Parse<Mode>("One");
+            Ui.Asker.OpenOk(1);
+            Ui.Panel.Entry.SetActive(false);
+        }
+    }
+}
+class Widget { public void SetActive(bool open) {} }
+class Entry { static void Main() { Hub.Net.Receive("One"); Hub.Net.Create("One"); Hub.Ui.Refresh(); } }
+`)
+    const {conversions,presentation}=result.evidence
+    assert.equal(conversions.length,1)
+    assert.match(conversions[0].Serialization,/Entry\.cs:/)
+    assert.equal(presentation.length,2)
+    assert.deepEqual(presentation.map(x=>x.Target),['Hub.Ui.Asker.OpenOk','Hub.Ui.Panel.Entry.SetActive'])
+    assert.ok(presentation.every(x=>x.Owner.includes('Hub.Net.Receive')))
+})
+
 test('immediate LINQ method groups are conditional and logging argument reads keep their compile-time condition',t=>{
     const {root,result,check}=scenario(t,`
 using System.Diagnostics;
