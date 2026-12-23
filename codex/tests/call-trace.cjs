@@ -477,6 +477,80 @@ class App {
     assert.ok(unused.gaps.some(gap=>gap.startsWith('Unresolved LINQ callback:')))
 })
 
+test('event handlers run at the matching raise, separately from the registering caller', () => {
+    const done = 'static void Done(int n) {}'
+    const refused = 'static void Refused() {}'
+    const source = `
+using System;
+class Job {
+    public event Action<int> Success;
+    public event Action Failure;
+    public void Register(Action<int> value, Action error)
+    {
+        Failure += error;
+        Success += value;
+    }
+    public void Complete(int n) { Success?.Invoke(n); }
+    public void Stop() { Failure.Invoke(); }
+}
+class Unrelated {
+    public event Action<int> Success;
+    public void Complete(int n) { Success?.Invoke(n); }
+}
+class App {
+    ${done}
+    ${refused}
+    static void Done(string text) {}
+    static void Start(Job job) { job.Register(Done, Refused); }
+}`
+    const {graph, gaps} = trace(source,[done,refused])
+    assert.deepEqual(gaps,[])
+    const name = key => graph.methods[key].Name
+    assert.deepEqual(graph.subscriptions.map(s=>[
+        name(s.Handoff.Caller),name(s.Handoff.Target),s.Parameter,s.Registration.Call,
+        s.Event,name(s.Invocation.Caller),name(s.Invocation.Target)
+    ]).sort(),[
+        ['App.Start(Job)','Job.Register(System.Action<int>, System.Action)','error','Failure += error','Job.Failure','Job.Stop()','App.Refused()'],
+        ['App.Start(Job)','Job.Register(System.Action<int>, System.Action)','value','Success += value','Job.Success','Job.Complete(int)','App.Done(int)']
+    ])
+    assert.deepEqual(graph.edges.map(e=>name(e.Caller)).sort(),['Job.Complete(int)','Job.Stop()'])
+    assert.ok(graph.edges.every(e=>e.Call.includes('possible subscription')))
+    const mixed = trace(source.replace('Success += value;', 'Success += value; value(1);'),[done])
+    assert.ok(mixed.gaps.some(g=>g.startsWith('Unresolved callback forwarding')))
+    assert.deepEqual(mixed.graph.subscriptions,[])
+    const silent = trace(source.replace('Success?.Invoke(n);',''),[done])
+    assert.ok(silent.gaps.some(g=>g.startsWith('Unresolved event invocation')))
+    assert.deepEqual(silent.graph.subscriptions,[])
+})
+
+test('a changed sender finds event registrations and delayed invocations across compilation units', () => {
+    const runtime=dotnet(['--list-runtimes']).split(/\r?\n/).map(r=>r.match(/^Microsoft\.NETCore\.App (10\.\S+) \[([^\]]+)\]/)).find(Boolean)
+    const refs=['System.Private.CoreLib.dll','System.Runtime.dll'].map(name=>path.join(runtime[2],runtime[1],name))
+    fs.writeFileSync(path.join(work,'Receiver.cs'),`using System;
+public class Receiver {
+    public event Action Changed;
+    public void Connect(Action fn) { Changed += fn; }
+    public void Emit() { Changed(); }
+}`)
+    fs.writeFileSync(path.join(work,'Sender.cs'),`class Sender {
+    static void Reload() {}
+    static void Begin(Receiver r) { r.Connect(Reload); }
+}`)
+    const input={Files:['Receiver.cs','Sender.cs'],Targets:{'Sender.cs':[[3,3]]},Units:[
+        {Name:'Transport',Files:['Receiver.cs'],References:refs,Dependencies:[],Defines:[]},
+        {Name:'Client',Files:['Sender.cs'],References:refs,Dependencies:['Transport'],Defines:['UNITY_EDITOR']}
+    ]}
+    for(const g of Object.values(JSON.parse(dotnet(['bin/CallTrace/release/CallTrace.dll'],JSON.stringify(input))))){
+        assert.deepEqual(g.gaps,[])
+        assert.equal(g.subscriptions.length,1)
+        const [link]=g.subscriptions
+        assert.equal(g.methods[link.Handoff.Target].Assembly,'Transport')
+        assert.equal(g.methods[link.Invocation.Caller].Name,'Receiver.Emit()')
+        assert.equal(g.methods[link.Invocation.Target].Name,'Sender.Reload()')
+        assert.ok(g.calls.every(e=>e.Target!==link.Invocation.Target))
+    }
+})
+
 test('both compilation variants follow a synchronous predicate into its project helper', () => {
     const runtime=dotnet(['--list-runtimes']).split(/\r?\n/).map(r=>r.match(/^Microsoft\.NETCore\.App (10\.\S+) \[([^\]]+)\]/)).find(Boolean)
     assert.ok(runtime)

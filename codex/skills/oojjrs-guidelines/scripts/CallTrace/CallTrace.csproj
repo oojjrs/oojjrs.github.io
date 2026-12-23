@@ -12,6 +12,7 @@
     <Compile Include="Responsibilities.cs" />
     <Compile Include="Dispatch.cs" />
     <Compile Include="ReviewFacts.cs" />
+    <Compile Include="Subscriptions.cs" />
     <Reference Include="Microsoft.CodeAnalysis" HintPath="$(MSBuildSDKsPath)/../Roslyn/bincore/Microsoft.CodeAnalysis.dll" />
     <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(MSBuildSDKsPath)/../Roslyn/bincore/Microsoft.CodeAnalysis.CSharp.dll" />
   </ItemGroup>

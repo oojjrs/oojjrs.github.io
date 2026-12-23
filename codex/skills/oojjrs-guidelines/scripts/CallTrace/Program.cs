@@ -86,7 +86,7 @@ public sealed partial class Program
             IIncrementOrDecrementOperation increment => increment.OperatorMethod,
             ICompoundAssignmentOperation compound => compound.OperatorMethod,
             IConversionOperation conversion => conversion.OperatorMethod,
-            IEventAssignmentOperation { EventReference: IEventReferenceOperation reference } change => change.Adds ? reference.Event.AddMethod : reference.Event.RemoveMethod,
+            IEventAssignmentOperation { EventReference: IEventReferenceOperation reference } change when reference.Event.DeclaringSyntaxReferences.SingleOrDefault()?.GetSyntax() is not VariableDeclaratorSyntax => change.Adds ? reference.Event.AddMethod : reference.Event.RemoveMethod,
             _ => null
         };
         if (operation is ICompoundAssignmentOperation assignmentOperation)
@@ -318,7 +318,7 @@ public sealed partial class Program
         return null;
     }
 
-    private void FollowSubscription(IEventSymbol signal, SyntaxNode registration, string key, IEnumerable<SyntaxNode> references, Func<SyntaxTree, SemanticModel> getModel, Queue<SyntaxNode> pending)
+    private IEnumerable<(SyntaxNode Owner, Edge Invocation)> EventCalls(IEventSymbol signal, SyntaxNode registration, string key, IEnumerable<SyntaxNode> references, Func<SyntaxTree, SemanticModel> getModel)
     {
         foreach (var use in references)
         {
@@ -337,8 +337,8 @@ public sealed partial class Program
             if (IsUnreachable(model, call, owner))
                 continue;
             var site = call.Parent is ConditionalAccessExpressionSyntax conditional ? (SyntaxNode)conditional : call;
-            _edges.Add(new(GetKey(owner), GetLine(site), site.SpanStart, site.Span.End, key, $"{site} [possible subscription {GetKey(registration)}: {registration}]"));
-            pending.Enqueue(owner);
+            var edge = new Edge(GetKey(owner), GetLine(site), site.SpanStart, site.Span.End, key, $"{site} [possible subscription {GetKey(registration)}: {registration}]");
+            yield return (owner, WithConditions(edge, model, site, owner));
         }
     }
 
@@ -423,6 +423,10 @@ public sealed partial class Program
         var consumers = TraceConsumers(storage, names, GetModel);
         if (input.SourceOnly)
             return new { collections, consumers, responsibilities };
+
+        var subscriptions = new Subscriptions(this, names, GetModel, pendingMethods);
+        foreach (var changed in pendingMethods.ToArray())
+            subscriptions.Inspect(changed);
 
         while (pendingMethods.TryDequeue(out var target))
         {
@@ -540,13 +544,22 @@ public sealed partial class Program
                 if ((reference == use) && (symbol is IMethodSymbol) && (property == null) && (expression.Parent is AssignmentExpressionSyntax subscription) && (subscription.Right == expression) && (subscription.IsKind(SyntaxKind.AddAssignmentExpression) || subscription.IsKind(SyntaxKind.SubtractAssignmentExpression)) && (model.GetSymbolInfo(subscription.Left).Symbol is IEventSymbol signal) && (signal.DeclaringSyntaxReferences.SingleOrDefault()?.GetSyntax() is VariableDeclaratorSyntax))
                 {
                     if (subscription.IsKind(SyntaxKind.AddAssignmentExpression))
-                        FollowSubscription(signal, subscription, key, names.GetValueOrDefault(signal.Name, []), GetModel, pendingMethods);
+                    {
+                        foreach (var (owner, invocationSite) in EventCalls(signal, subscription, key, names.GetValueOrDefault(signal.Name, []), GetModel))
+                        {
+                            _edges.Add(invocationSite);
+                            pendingMethods.Enqueue(owner);
+                        }
+                    }
                     continue;
                 }
                 var callbacks = use.Ancestors().TakeWhile(x => x != caller).OfType<AnonymousFunctionExpressionSyntax>().Select(x => callbackTrace.Consumer(model, x)).ToArray();
                 if ((reference == use) && (constructor == false) && (symbol is IMethodSymbol) && (property == null))
                 {
-                    callbacks = callbacks.Prepend(callbackTrace.MethodGroup(model, model.GetOperation(expression))).ToArray();
+                    var operation = model.GetOperation(expression);
+                    if (caller != null && subscriptions.Follow(caller, operation))
+                        continue;
+                    callbacks = callbacks.Prepend(callbackTrace.MethodGroup(model, operation)).ToArray();
                     reference = expression;
                 }
                 if ((caller == null) || callbacks.Contains(null))
@@ -562,6 +575,7 @@ public sealed partial class Program
             }
         }
 
+        subscriptions.AddSources();
         var calls = new HashSet<Edge>();
         var boundaries = new HashSet<Edge>();
         var expandedKeys = new HashSet<string>();
@@ -684,6 +698,6 @@ public sealed partial class Program
             if (tree.GetRoot().ContainsDirectives)
                 CheckInactive(tree, otherTrees[tree.FilePath], input);
         }
-        return new { collections, consumers, responsibilities, calls, boundaries, boundCallbacks = callbackTrace.HasBoundCallback, targets = _targets, methods = _methods, edges = _edges, entries = _entries, gaps = _gaps };
+        return new { collections, consumers, responsibilities, calls, boundaries, subscriptions = subscriptions.Links, boundCallbacks = callbackTrace.HasBoundCallback, targets = _targets, methods = _methods, edges = _edges, entries = _entries, gaps = _gaps };
     }
 }

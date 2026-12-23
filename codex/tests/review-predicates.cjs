@@ -101,6 +101,32 @@ class Entry {
     noCache(root,result)
 })
 
+test('a callback passed to an event is reviewed separately from the code that subscribes it',t=>{
+    const {result}=scenario(t,`
+using System;
+class Listener {
+    public static event Action Signal;
+    public static void Bind(Action handler) { Signal += handler; }
+    public static void Raise() { Signal?.Invoke(); }
+}
+class Entry {
+    static void Observe() {}
+    static void Main() {
+        Listener.Bind(Observe);
+        Listener.Raise();
+    }
+}`)
+    const graph=trace.forReview(result,[], '')
+    assert.equal(graph.subscriptions.length,1)
+    const [link]=graph.subscriptions
+    assert.match(graph.sites[link.handoff].Call,/Listener.Bind\(Observe\)/)
+    assert.equal(graph.sites[link.registration].Call,'Signal += handler')
+    assert.match(graph.sites[link.invocation].Call,/Signal\?\.Invoke\(\) .*possible subscription/)
+    assert.equal(trace.required(result)['trace#event#0'].subscription,0)
+    assert.ok(result.evidence.paths.some(p=>p.route.includes(link.invocation)))
+    assert.ok(result.evidence.paths.every(p=>!p.route.includes(link.registration)))
+})
+
 test('all caller combinations survive beyond 128 paths, including the upstream checks',t=>{
     const source=[
         'class Entry {',

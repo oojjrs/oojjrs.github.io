@@ -11,7 +11,7 @@ const source=path.join(tool,'Program.cs')
 const project=path.join(tool,'CallTrace.csproj')
 const {resolveUnity}=require('./Unity-Trace.cjs')
 const sources=require('./Review-Sources.cjs')
-const version=digest([__filename,require.resolve('./Review-Code.cjs'),require.resolve('./Review-Origins.cjs'),require.resolve('./Review-Design.cjs'),require.resolve('./Review-Sources.cjs'),require.resolve('./Review-Lookup.cjs'),require.resolve('./Unity-Trace.cjs'),source,path.join(tool,'Dispatch.cs'),path.join(tool,'ReviewFacts.cs'),path.join(tool,'Consumers.cs'),path.join(tool,'Responsibilities.cs'),project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
+const version=digest([__filename,require.resolve('./Review-Code.cjs'),require.resolve('./Review-Origins.cjs'),require.resolve('./Review-Design.cjs'),require.resolve('./Review-Sources.cjs'),require.resolve('./Review-Lookup.cjs'),require.resolve('./Unity-Trace.cjs'),source,path.join(tool,'Dispatch.cs'),path.join(tool,'ReviewFacts.cs'),path.join(tool,'Subscriptions.cs'),path.join(tool,'Consumers.cs'),path.join(tool,'Responsibilities.cs'),project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
 
 function inventory(root,changed,cache,projectRoot){
     const temporary=path.resolve(root,'$Trash')
@@ -147,6 +147,7 @@ function inventory(root,changed,cache,projectRoot){
 }
 function proofGraph(variants,inspectUncalled){
     const methods={},paths=new Map(),sites=[],ids=new Map(),collections=new Map()
+    const subscriptions=[]
     const siteIds=new WeakMap()
     let work=65536,storage=4*1024*1024
     function spend(amount){
@@ -175,7 +176,7 @@ function proofGraph(variants,inspectUncalled){
         siteIds.set(edge,ids.get(id))
         return ids.get(id)
     }
-    const shared=variants.normal.boundCallbacks&&variants.unity&&JSON.stringify(variants.normal)===JSON.stringify(variants.unity)
+    const shared=(variants.normal.boundCallbacks||variants.normal.subscriptions?.length)&&variants.unity&&JSON.stringify(variants.normal)===JSON.stringify(variants.unity)
     for(const [build,graph] of Object.entries(variants)){
         if(!graph||shared&&build==='unity')continue
         const builds=shared?['normal','unity']:[build]
@@ -190,6 +191,12 @@ function proofGraph(variants,inspectUncalled){
         const callees=Map.groupBy(graph.calls,edge=>edge.Caller)
         const external=Map.groupBy(graph.boundaries,edge=>edge.Caller)
         for(const [id,m] of Object.entries(graph.methods))methods[key(id)]=m
+        for(const link of graph.subscriptions||[]){
+            const handoff=site(link.Handoff,key)
+            const registration=site(link.Registration,key)
+            const invocation=site(link.Invocation,key)
+            subscriptions.push({handoff,parameter:link.Parameter,registration,event:link.Event,invocation,builds})
+        }
         for(const changed of graph.targets){
             const start=paths.size
             function expand(target,route,seen,noSourceCaller){
@@ -240,7 +247,7 @@ function proofGraph(variants,inspectUncalled){
             }
         }
     }
-    return {methods,sites,paths:[...paths.values()],collections:[...collections.values()]}
+    return {methods,sites,subscriptions,paths:[...paths.values()],collections:[...collections.values()]}
 }
 function ranges(tmp,file){
     const before=path.join(tmp,'before',file)
@@ -309,8 +316,8 @@ function preview(home,root,dir,files,projectRoot){
 }
 function forReview(trace,context,diff){
     if(!trace)return
-    const {guarantees,sites,paths,unity,responsibilities,consumers,editorConsumers}=trace
-    const graph=trace.evidence||{guarantees,sites,paths,unity,responsibilities,consumers,editorConsumers}
+    const {guarantees,sites,subscriptions,paths,unity,responsibilities,consumers,editorConsumers}=trace
+    const graph=trace.evidence||{guarantees,sites,subscriptions,paths,unity,responsibilities,consumers,editorConsumers}
     const result={...graph}
     if(graph.methods&&Object.keys(graph.methods).length){
         const supplied=new Map((context||[]).filter(s=>!s.partial).map(s=>[s.file,s.source]))
@@ -431,6 +438,8 @@ function required(trace){
         if(conditions.length)
             (group.conditionalSymbols??={})[i]=conditions.map(e=>e.conditionalSymbols)
     })
+    for(const [i,subscription] of (graph.subscriptions||[]).entries())
+        proofs['trace#event#'+i]={subscription:i,builds:subscription.builds}
     return proofs
 }
 function remember(home,trace,verdict){
@@ -439,7 +448,7 @@ function remember(home,trace,verdict){
     if(evidence.sites.some(s=>s.conditionalSymbols)||evidence.paths.some(p=>p.noSourceCaller||p.boundaries.some(b=>b.conditionalSymbols)))return
     const guarantees=Object.entries(required(trace)).map(([id,target])=>({...target,reason:verdict.resolutions[id].reason}))
     const sourceFiles=[...new Set(Object.values(evidence.methods).map(m=>m.File))]
-    const record={...identity,guarantees,sourceFiles,projectConfiguration:evidence.projectConfiguration,collections:evidence.collections,responsibilities:evidence.responsibilities,consumers:evidence.consumers,editorConsumers:evidence.editorConsumers,sites:evidence.sites,paths:evidence.paths,source:verdict.source,unity:evidence.unity}
+    const record={...identity,guarantees,sourceFiles,projectConfiguration:evidence.projectConfiguration,collections:evidence.collections,responsibilities:evidence.responsibilities,consumers:evidence.consumers,editorConsumers:evidence.editorConsumers,sites:evidence.sites,subscriptions:evidence.subscriptions,paths:evidence.paths,source:verdict.source,unity:evidence.unity}
     if(!withinBudget(record))return
     const db=database(home)
     try{db.prepare('insert or replace into approved values(?,?)').run(trace.key,JSON.stringify(record))}
