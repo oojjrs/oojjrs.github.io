@@ -65,7 +65,9 @@ public sealed partial class Program
 
     private static string? SynchronousMethodGroup(SemanticModel model, IOperation? operation)
     {
-        if (operation is not IMethodReferenceOperation { Method: { IsStatic: true, IsAsync: false }, Syntax: ExpressionSyntax expression, Parent: IDelegateCreationOperation { Parent: IArgumentOperation argument } })
+        if (operation is not IMethodReferenceOperation { Method.IsAsync: false, Syntax: ExpressionSyntax expression, Parent: IDelegateCreationOperation { Parent: IArgumentOperation argument } } reference)
+            return null;
+        if ((reference.Method.IsStatic == false) && (reference.IsVirtual || (reference.Method.ContainingType.IsReferenceType == false) || reference.Instance is not IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }))
             return null;
         if (argument.Parameter?.OriginalDefinition.Type.TypeKind != TypeKind.Delegate)
             return null;

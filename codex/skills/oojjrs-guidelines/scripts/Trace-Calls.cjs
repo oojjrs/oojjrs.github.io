@@ -147,6 +147,17 @@ function inventory(root,changed,cache,projectRoot){
 }
 function proofGraph(variants,inspectUncalled){
     const methods={},paths=new Map(),sites=[],ids=new Map(),collections=new Map()
+    const siteIds=new WeakMap()
+    let work=65536,storage=4*1024*1024
+    function spend(amount){
+        work-=amount
+        if(work<0)throw Error('Caller traversal budget exceeded. Narrow the change.')
+    }
+    function record(id,value){
+        storage-=JSON.stringify(value).length
+        if(storage<0)throw Error('Caller paths too large. Narrow the change.')
+        paths.set(id,value)
+    }
     function describe(edge,key){
         const {Receivers,Current,ConditionalSymbols,...rest}=edge
         const info={...rest,Caller:key(edge.Caller)}
@@ -154,12 +165,14 @@ function proofGraph(variants,inspectUncalled){
         return info
     }
     function site(edge,key){
+        if(siteIds.has(edge))return siteIds.get(edge)
         const info={...describe(edge,key),Target:key(edge.Target)}
         const id=JSON.stringify(info)
         if(!ids.has(id)){
             ids.set(id,sites.length)
             sites.push(info)
         }
+        siteIds.set(edge,ids.get(id))
         return ids.get(id)
     }
     for(const [build,graph] of Object.entries(variants)){
@@ -171,44 +184,58 @@ function proofGraph(variants,inspectUncalled){
             collections.get(key).builds.push(build)
         }
         const key=id=>build+'/'+id
+        const entries=new Set(graph.entries)
+        const callers=Map.groupBy(graph.edges,edge=>edge.Target)
+        const callees=Map.groupBy(graph.calls,edge=>edge.Caller)
+        const external=Map.groupBy(graph.boundaries,edge=>edge.Caller)
         for(const [id,m] of Object.entries(graph.methods))methods[key(id)]=m
         for(const changed of graph.targets){
             const start=paths.size
             function expand(target,route,seen,noSourceCaller){
                 if(seen.has(target))throw Error('Recursive callee requires confirmation: '+target)
-                if(paths.size>=128)throw Error('Caller path limit reached')
-                const next=graph.calls.filter(e=>e.Caller===target)
-                const boundaries=graph.boundaries.filter(e=>e.Caller===target)
+                const next=callees.get(target)||[]
+                const boundaries=external.get(target)||[]
+                spend(1+route.length+boundaries.length)
                 if(target===changed||!next.length||boundaries.length||graph.methods[target].Assembly!==graph.methods[changed].Assembly){
                     const sequence=route.map(e=>site(e,key))
                     const id=JSON.stringify([build,changed,target,sequence])
-                    paths.set(id,{changed:key(changed),target:key(target),route:sequence,builds:[build],boundaries:boundaries.map(e=>describe(e,key)),noSourceCaller})
+                    record(id,{changed:key(changed),target:key(target),route:sequence,builds:[build],boundaries:boundaries.map(e=>describe(e,key)),noSourceCaller})
                 }
-                for(const edge of next)expand(edge.Target,[...route,edge],new Set([...seen,target]),noSourceCaller)
+                seen.add(target)
+                for(const edge of next){
+                    route.push(edge)
+                    expand(edge.Target,route,seen,noSourceCaller)
+                    route.pop()
+                }
+                seen.delete(target)
             }
             function visit(current,route,seen,receivers){
                 if(seen.has(current))throw Error('Recursive path requires confirmation: '+current)
-                if(paths.size>128)throw Error('Caller path limit reached')
-                const incoming=graph.edges.filter(edge=>edge.Target===current)
-                if(graph.entries.includes(current)){
-                    expand(changed,route,new Set())
+                const incoming=callers.get(current)||[]
+                spend(1+incoming.length)
+                if(entries.has(current)){
+                    expand(changed,route.toReversed(),new Set())
                 }else if(!incoming.length){
                     if(current===changed&&graph.methods[current].AutoAccessor)
-                        paths.set(key(changed),{changed:key(changed),target:key(changed),unreferencedAutoAccessor:true,route:[],builds:[build],boundaries:[]})
+                        record(key(changed),{changed:key(changed),target:key(changed),unreferencedAutoAccessor:true,route:[],builds:[build],boundaries:[]})
                     else if(inspectUncalled&&graph.methods[current])
-                        expand(changed,route,new Set(),key(current))
+                        expand(changed,route.toReversed(),new Set(),key(current))
                     else throw Error('Unresolved entry: '+current+' in '+build)
                 }
+                seen.add(current)
                 for(const edge of incoming){
                     const candidates=receivers && edge.Receivers ? receivers.filter(r=>edge.Receivers.includes(r)) : edge.Receivers
                     if(candidates?.length===0)continue
-                    visit(edge.Caller,[edge,...route],new Set([...seen,current]),edge.Current?candidates:null)
+                    route.push(edge)
+                    visit(edge.Caller,route,seen,edge.Current?candidates:null)
+                    route.pop()
                 }
+                seen.delete(current)
             }
             visit(changed,[],new Set())
             if(paths.size===start){
                 if(!graph.methods[changed].EmptyOverride)throw Error('No compatible caller: '+changed)
-                paths.set(key(changed),{changed:key(changed),target:key(changed),emptyUncalledOverride:true,route:[],builds:[build],boundaries:[]})
+                record(key(changed),{changed:key(changed),target:key(changed),emptyUncalledOverride:true,route:[],builds:[build],boundaries:[]})
             }
         }
     }
@@ -276,6 +303,57 @@ function preview(home,root,dir,files,projectRoot){
     const targets=Object.fromEntries(changed.map(f=>[path.relative(snapshot.root,f).replaceAll('\\','/'),[[1,2147483647]]]))
     return analyze(home,snapshot,targets,true)
 }
+function forReview(trace,context,diff){
+    if(!trace)return
+    const {guarantees,sites,paths,unity,responsibilities,consumers,editorConsumers}=trace
+    const graph=trace.evidence||{guarantees,sites,paths,unity,responsibilities,consumers,editorConsumers}
+    const result={...graph}
+    if(graph.methods&&Object.keys(graph.methods).length){
+        const supplied=new Map((context||[]).filter(s=>!s.partial).map(s=>[s.file,s.source]))
+        for(const [,file,lines] of (diff||'').matchAll(/^--- \/dev\/null\n\+\+\+ b\/(.+\.cs)\t?\n@@ -0,0 \+1(?:,\d+)? @@\n((?:\+[^\n]*\n)+)/gmi))
+            supplied.set(file,lines.replace(/^\+/gm,'').replace(/^\uFEFF/,''))
+        result.methods={}
+        for(const [id,method] of Object.entries(graph.methods)){
+            const {Body,...location}=method
+            const offset=Number(id.slice(id.lastIndexOf(':')+1))
+            result.methods[id]=Body&&supplied.get(method.File)?.startsWith(Body,offset)
+                ?{...location,EndLine:method.Line+Body.split(/\r\n?|\n|\u0085|\u2028|\u2029/).length-1}
+                :method
+        }
+        result.sites=graph.sites.map(site=>{
+            const {Call,...location}=site
+            const source=supplied.get(graph.methods[site.Caller].File)
+            return Call&&source?.slice(site.Offset,site.End)===Call?location:site
+        })
+    }
+    const boundariesAt=new Map()
+    result.paths=graph.paths.map(({route,noSourceCaller,boundaries},index)=>{
+        const path={route,noSourceCaller}
+        if(boundaries.length){
+            const id=JSON.stringify(boundaries)
+            if(boundariesAt.has(id))path.boundariesFrom=boundariesAt.get(id)
+            else{
+                boundariesAt.set(id,index)
+                path.boundaries=boundaries
+            }
+        }
+        return path
+    })
+    const owners=new Map()
+    result.responsibilities=graph.responsibilities?.map((check,i)=>({
+        ...check,owners:check.owners.map((owner,j)=>{
+            const {Relation,...details}=owner
+            const id=JSON.stringify(details)
+            if(owners.has(id))return {Type:owner.Type,Relation,detailsFrom:owners.get(id)}
+            owners.set(id,[i,j])
+            return owner
+        })
+    }))
+    return result
+}
+function withinBudget(trace,context,diff){
+    return JSON.stringify([forReview(trace,context,diff),required(trace)]).length<=140000
+}
 function prepare(home,root,tmp,data,previous,settings){
     const edits=new Map()
     for(const [file,analysis] of Object.entries(data.analysis)){
@@ -302,7 +380,8 @@ function prepare(home,root,tmp,data,previous,settings){
             data.lookup=sources.manifest(snapshot)
             if(trace.evidence&&!previous)sources.outline(trace.evidence,data.sources)
         }
-        if(trace.evidence&&JSON.stringify(trace.evidence).length>140000)throw Error('Caller trace too large. Narrow the change.')
+        if(!withinBudget(trace,data.sources,data.diff))
+            throw Error('Caller trace too large. Narrow the change.')
         return trace
     }
     if(previous){
@@ -357,8 +436,9 @@ function remember(home,trace,verdict){
     const guarantees=Object.entries(required(trace)).map(([id,target])=>({...target,reason:verdict.resolutions[id].reason}))
     const sourceFiles=[...new Set(Object.values(evidence.methods).map(m=>m.File))]
     const record={...identity,guarantees,sourceFiles,projectConfiguration:evidence.projectConfiguration,collections:evidence.collections,responsibilities:evidence.responsibilities,consumers:evidence.consumers,editorConsumers:evidence.editorConsumers,sites:evidence.sites,paths:evidence.paths,source:verdict.source,unity:evidence.unity}
+    if(!withinBudget(record))return
     const db=database(home)
     try{db.prepare('insert or replace into approved values(?,?)').run(trace.key,JSON.stringify(record))}
     finally{db.close()}
 }
-module.exports={preview,prepare,required,remember,ranges}
+module.exports={preview,prepare,required,remember,ranges,forReview}

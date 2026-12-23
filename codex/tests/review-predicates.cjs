@@ -82,3 +82,85 @@ class Entry {
     }
 }`),/Indirect reference: Entry\.cs:7:.*Indirect reference: Entry\.cs:8:/)
 })
+
+test('all caller combinations survive beyond 128 paths, including the upstream checks',t=>{
+    const source=[
+        'class Entry {',
+        '    static void Main() {',
+        ...Array.from({length:12},(_,i)=>'        if (Allowed('+i+')) Forward();'),
+        '    }',
+        '    static bool Allowed(int n) => n != 3;',
+        '    static void Forward() {',
+        ...Array(12).fill('        Read();'),
+        '    }',
+        '    static void Read() {}',
+        '}'
+    ].join('\r\n')
+    const {root,result,check}=scenario(t,source)
+    const evidence=structuredClone(result.evidence)
+    const diff='--- /dev/null\n+++ b/Entry.cs\n@@ -0,0 +1,32 @@\n+'+source.replaceAll('\n','\n+')+'\n'
+    const compact=trace.forReview(result,[],diff)
+    const group=check('Entry.Read()')
+    const pairs=group.paths.map(i=>{
+        const route=compact.paths[i].route
+        assert.deepEqual(route,evidence.paths[i].route)
+        const [first,last]=route.map(index=>compact.sites[index])
+        assert.equal(compact.methods[first.Caller].Name,'Entry.Main()')
+        assert.equal(first.Target,last.Caller)
+        assert.equal(last.Target,group.changed)
+        assert.equal(first.Call,undefined)
+        return first.Line+'-'+last.Line
+    })
+    assert.equal(new Set(pairs).size,144)
+    assert.equal(compact.methods[group.changed].Body,undefined)
+    assert.equal(compact.methods[group.changed].EndLine,31)
+    assert.ok(JSON.stringify(compact).length<JSON.stringify(evidence).length/2)
+    assert.deepEqual(result.evidence,evidence)
+    const absent=trace.forReview(result,[],diff.replace('Read() {}','Skip() {}'))
+    assert.equal(absent.methods[group.changed].Body,'static void Read() {}')
+    const resolutions=Object.fromEntries(Object.keys(trace.required(result)).map(key=>[key,{reason:'x'.repeat(140000)}]))
+    trace.remember(root,result,{resolutions})
+    assert.equal(fs.existsSync(path.join(root,'trace-cache.sqlite')),false)
+})
+
+test('compact reviewer evidence keeps conditional call annotations, local ownership and distinct boundaries',()=>{
+    const id='normal/App.cs:1:0'
+    const methods={[id]:{File:'App.cs',Line:1,Body:'Read()'}}
+    const sites=[{Caller:id,Offset:0,End:6,Call:'Read() [conditional synchronous callback via Enumerable.Any]',conditionalSymbols:[['TRACE']]}]
+    const boundary={Caller:id,Line:1,Target:'external',conditionalSymbols:[['DEBUG']]}
+    const paths=[boundary,boundary,{...boundary,Line:2}].map(b=>({route:[0],boundaries:[b],noSourceCaller:id}))
+    const owner={Type:'Service',Relation:'first',State:[],Effects:[{Line:1}],Truncated:false}
+    const responsibilities=[owner,{...owner,Relation:'second'},{...owner,Truncated:true}].map(o=>({owners:[o]}))
+    const evidence={methods,sites,paths,responsibilities}
+    const compact=trace.forReview({evidence},[{file:'App.cs',source:'Read()'}])
+    assert.deepEqual(compact.sites,sites)
+    assert.deepEqual(compact.paths[0].boundaries,[boundary])
+    assert.equal(compact.paths[1].boundariesFrom,0)
+    assert.equal(compact.paths[1].noSourceCaller,id)
+    assert.equal(compact.paths[2].boundaries[0].Line,2)
+    assert.deepEqual(compact.responsibilities[1].owners[0],{Type:'Service',Relation:'second',detailsFrom:[0,0]})
+    assert.equal(compact.responsibilities[2].owners[0].Truncated,true)
+})
+
+test('path explosion fails closed even when the underlying graph is small',t=>{
+    const body=['class Entry {','static void Main() { F0(); }']
+    for(let n=0;n<7;n++)body.push('static void F'+n+'() { '+('F'+(n+1)+'(); ').repeat(4)+'}')
+    body.push('static void F7() {}','}')
+    assert.throws(()=>scenario(t,body.join('\n')),/Caller traversal budget exceeded/)
+})
+
+test('a bound projection runs through ToArray but cannot escape or change receivers',t=>{
+    const body=`
+using System.Linq;
+class Entry {
+    static void Main() { new Entry().Run(); }
+    int Map(int n) => n+1;
+    void Run() { var result = new[]{ 1, 2 }.Select(Map).ToArray(); }
+}`
+    const {result,check}=scenario(t,body)
+    const evidence=result.evidence
+    const route=evidence.paths[check('Entry.Map(int)').paths[0]].route
+    assert.match(evidence.sites[route.at(-1)].Call,/Map .*conditional synchronous callback via Enumerable.ToArray/)
+    assert.throws(()=>scenario(t,body.replace('.ToArray()','')),/Indirect reference/)
+    assert.throws(()=>scenario(t,body.replace('Select(Map)','Select(new Entry().Map)')),/Indirect reference/)
+})

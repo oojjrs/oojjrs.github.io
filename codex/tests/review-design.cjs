@@ -51,3 +51,62 @@ test('queue handoff and reply timing require independent implementation evidence
     delete references[2].implementation
     assert.ok(design.missing({studies,required},judgments).length)
 })
+
+test('excluded implementation details are linked to current decisions before writing and at review',()=>{
+    const guide={
+        rules:[{event:91,topic:'encapsulation.view',label:'current view rule'},{event:92,topic:'unrelated'}],
+        passages:[{id:'pattern.9',body:'The calling system handles setup and cleanup.'},{id:'cs.1'},{id:'pattern.23'}]
+    }
+    const completion={role:'completion',notEvidenceFor:[91]}
+    const studies=[{dimensions:['command','completion'],references:[completion]}]
+    const entries=[{file:'Net/Requests/SyncRequest.cs',design:studies}]
+    const focus=design.focus([entries[0].file],entries,guide)
+    assert.deepEqual(completion.excludedTopics,['encapsulation.view'])
+    assert.equal(focus.rules[0].label,'current view rule')
+    assert.equal(focus.rules.length,1)
+    assert.deepEqual(focus.passages.map(p=>p.id),['pattern.9','cs.1'])
+    const required=design.obligations(focus)
+    const resolved={'contract#intent#subscription':{result:'finding',reason:'A.cs:14'}}
+    assert.equal(design.missing({required},resolved).length,1)
+    resolved['contract#intent#selection']={result:'false_positive',reason:'B.cs:28'}
+    assert.deepEqual(design.missing({required},resolved),[])
+})
+
+test('transport handoff and batching do not justify public collections or imply a completion listener',()=>{
+    const guide={rules:[],passages:[]}
+    const focus=design.focus(['Hub.Net.cs'],[{design:[{dimensions:['handoff','batching'],references:[]}]}],guide)
+    assert.deepEqual(Object.keys(focus.compare),['responseSuccess','queues','buffer'])
+    assert.deepEqual(design.focus(['Entity/Item.cs'],[],guide).compare,{})
+    assert.equal(design.scopeFor(['Program.cs'],['code/csharp']),'code/csharp,work/log/system')
+    assert.equal(design.scopeFor(['Program.cs'],['code/library']),'code/library,code/csharp')
+})
+
+test('record refresh, durable identity, first write and success have independent review obligations',()=>{
+    const files=['Client/Hub.App.cs','Net/Requests/AccountLoginRequest.cs','Entity/AccountManager.cs','Server/Hub.Net.ResponseBuilder.cs']
+    const topics=['keyword.Manager','entity.sync','encapsulation.record','network.boundary','stream.input']
+    const guide={scope:'code/csharp,unity',rules:topics.map((topic,event)=>({event,topic})),passages:[]}
+    const plan=design.focus(files,[],guide)
+    assert.deepEqual(plan.rules.map(r=>r.topic),topics)
+    const required=design.obligations(plan)
+    const keys=['recordRefresh','identityLocation','identityCommit','responseSuccess'].map(t=>'contract#intent#'+t)
+    assert.deepEqual(Object.keys(required),keys)
+    const answers=Object.fromEntries(keys.map(key=>[key,{result:'false_positive',reason:'source evidence'}]))
+    assert.deepEqual(design.missing({required},answers),[])
+    for(const key of keys){
+        const errors=design.missing({required},{...answers,[key]:undefined})
+        assert.equal(errors.length,1)
+        assert.ok(errors[0].startsWith(key+' '))
+    }
+})
+
+test('only applicable first-party contracts follow planned files and later additions',()=>{
+    const plan=(files,scope)=>Object.keys(design.focus(files,[],{scope,rules:[],passages:[]}).compare)
+    assert.deepEqual(plan(['Entity/TileManager.cs']),['recordRefresh'])
+    assert.deepEqual(plan(['Client/DeviceIdentity.cs']),['identityLocation','identityCommit'])
+    assert.deepEqual(plan(['Server/Hub.Net.cs']),['responseSuccess'])
+    assert.deepEqual(plan(['Server/Hub.Handler.Login.cs']),[])
+    assert.deepEqual(plan(['Program.cs','Assets/Tools/Export.cs','AssignIndex.cs','LogOnce.cs']),[])
+    assert.deepEqual(plan(['Client/SignInCommand.cs']),['identityLocation','identityCommit'])
+    assert.deepEqual(plan(['Packages/X/DeviceId.cs','Plugins/DataManager.cs']),[])
+    assert.deepEqual(plan(['Entity/UserManager.cs','DeviceId.cs','ResponseBuilder.cs'],'code/csharp,unity/library'),[])
+})
