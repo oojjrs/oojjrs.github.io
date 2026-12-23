@@ -63,9 +63,19 @@ public sealed partial class Program
         }
     }
 
-    private static string? SynchronousConsumer(SemanticModel model, AnonymousFunctionExpressionSyntax lambda)
+    private static string? SynchronousMethodGroup(SemanticModel model, IOperation? operation)
     {
-        if ((lambda.AsyncKeyword.RawKind != 0) || (lambda.Parent is not ArgumentSyntax argument) || (argument.Parent?.Parent is not InvocationExpressionSyntax call))
+        if (operation is not IMethodReferenceOperation { Method: { IsStatic: true, IsAsync: false }, Syntax: ExpressionSyntax expression, Parent: IDelegateCreationOperation { Parent: IArgumentOperation argument } })
+            return null;
+        if (argument.Parameter?.OriginalDefinition.Type.TypeKind != TypeKind.Delegate)
+            return null;
+
+        return SynchronousConsumer(model, expression);
+    }
+
+    private static string? SynchronousConsumer(SemanticModel model, ExpressionSyntax expression)
+    {
+        if ((expression is AnonymousFunctionExpressionSyntax { AsyncKeyword.RawKind: not 0 }) || (expression.Parent is not ArgumentSyntax argument) || (argument.Parent?.Parent is not InvocationExpressionSyntax call))
             return null;
 
         while (model.GetSymbolInfo(call).Symbol is IMethodSymbol method)
@@ -87,6 +97,22 @@ public sealed partial class Program
         }
 
         return null;
+    }
+
+    private static Edge WithConditions(Edge edge, SemanticModel model, SyntaxNode reference, SyntaxNode caller)
+    {
+        List<string[]>? conditions = null;
+        foreach (var call in reference.AncestorsAndSelf().TakeWhile(node => node != caller).OfType<InvocationExpressionSyntax>())
+        {
+            if (model.GetSymbolInfo(call).Symbol is not IMethodSymbol invoked)
+                continue;
+            var symbols = invoked.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute")
+                .Select(a => a.ConstructorArguments.Single().Value as string ?? throw new System.InvalidOperationException("Invalid conditional call: " + GetKey(call))).ToArray();
+            if (symbols.Length > 0)
+                (conditions ??= new()).Add(symbols);
+        }
+
+        return conditions == null ? edge : edge with { ConditionalSymbols = conditions.ToArray() };
     }
 
     private static Edge WithCallbacks(Edge edge, string?[] callbacks)

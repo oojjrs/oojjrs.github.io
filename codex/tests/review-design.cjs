@@ -33,3 +33,21 @@ test('only independent, role-matched evidence can discharge a comparison',()=>{
     assert.deepEqual(missing({basis:'requirement'}),[])
     assert.deepEqual(missing({result:'unresolved'}),[])
 })
+
+test('queue handoff and reply timing require independent implementation evidence',()=>{
+    const references=['forward','host','reply','receive'].map(role=>({role,repo:'Historical',implementation:{code:'void Update() {}'}}))
+    const studies=[{dimensions:['handoff','batching'],references}]
+    const required=design.checks(studies)
+    const [handoff,batching]=Object.keys(required)
+    assert.deepEqual(required[handoff].peers,[0,1,3])
+    assert.deepEqual(required[batching].peers,[1,2])
+    const good={result:'finding',peer:1,basis:'precedent',reason:'Historical NetHandler.Update'}
+    const judgments={[handoff]:good,[batching]:{...good,peer:2}}
+    assert.deepEqual(design.missing({studies,required},judgments),[])
+    assert.ok(design.missing({studies,required},{[handoff]:good}).length)
+    judgments[batching].reason='the new caller does this'
+    assert.ok(design.missing({studies,required},judgments).length)
+    judgments[batching].reason=good.reason
+    delete references[2].implementation
+    assert.ok(design.missing({studies,required},judgments).length)
+})

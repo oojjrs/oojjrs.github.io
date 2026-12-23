@@ -16,6 +16,7 @@ public sealed partial class Program
     {
         public bool Current { get; init; }
         public int[]? Receivers { get; init; }
+        public string[][]? ConditionalSymbols { get; init; }
     }
 
     private sealed record Input(string[] Files, Dictionary<string, int[][]> Targets, Unit[]? Units, bool HasImplicitUsings, bool SourceOnly, bool Preview);
@@ -543,21 +544,20 @@ public sealed partial class Program
                     continue;
                 }
                 var callbacks = use.Ancestors().TakeWhile(x => x != caller).OfType<AnonymousFunctionExpressionSyntax>().Select(x => SynchronousConsumer(model, x)).ToArray();
-                if ((caller == null) || ((reference == use) && (constructor == false) && (symbol is IMethodSymbol) && (property == null)) || callbacks.Contains(null))
+                if ((reference == use) && (constructor == false) && (symbol is IMethodSymbol) && (property == null))
+                {
+                    callbacks = callbacks.Prepend(SynchronousMethodGroup(model, model.GetOperation(expression))).ToArray();
+                    reference = expression;
+                }
+                if ((caller == null) || callbacks.Contains(null))
                 {
                     _gaps.Add("Indirect reference: " + GetKey(use));
                     continue;
                 }
                 if (IsUnreachable(model, (property != null) || (symbol is IPropertySymbol) ? expression : reference, caller) || reference.AncestorsAndSelf().OfType<InvocationExpressionSyntax>().Any(i => model.GetSymbolInfo(i).Symbol is IMethodSymbol { IsPartialDefinition: true, PartialImplementationPart: null }))
                     continue;
-                foreach (var outer in reference.AncestorsAndSelf().OfType<InvocationExpressionSyntax>())
-                {
-                    if (model.GetSymbolInfo(outer).Symbol is not IMethodSymbol invoked)
-                        continue;
-                    if (invoked.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute"))
-                        _gaps.Add("Conditional argument needs verification: " + GetKey(outer));
-                }
-                _edges.Add(WithCallbacks(dispatch.Value.Link(caller, reference, key, symbol, info.Symbol, model.GetOperation((SyntaxNode?)call ?? expression)), callbacks));
+                var edge = dispatch.Value.Link(caller, reference, key, symbol, info.Symbol, model.GetOperation((SyntaxNode?)call ?? expression));
+                _edges.Add(WithConditions(WithCallbacks(edge, callbacks), model, reference, caller));
                 pendingMethods.Enqueue(caller);
             }
         }
@@ -601,7 +601,9 @@ public sealed partial class Program
                 }
                 foreach (var child in operation.ChildOperations)
                     pendingOperations.Push(child);
-                foreach (var invoked in GetCallees(operation))
+                var consumer = SynchronousMethodGroup(model, operation);
+                var callees = consumer != null && operation is IMethodReferenceOperation group ? [group.Method] : GetCallees(operation);
+                foreach (var invoked in callees)
                 {
                     if ((calls.Count + boundaries.Count) >= 160)
                         throw new InvalidOperationException("Callee edge limit reached.");
@@ -623,7 +625,8 @@ public sealed partial class Program
                         method = implementation;
                         if (assemblies.ContainsKey(method.ContainingAssembly.Name) == false)
                         {
-                            boundaries.Add(new(key, GetLine(site), site.SpanStart, site.Span.End, method.ContainingAssembly.Name + "/" + method.ToDisplayString(), site.ToString()));
+                            var boundary = new Edge(key, GetLine(site), site.SpanStart, site.Span.End, method.ContainingAssembly.Name + "/" + method.ToDisplayString(), site.ToString());
+                            boundaries.Add(WithConditions(consumer == null ? boundary : WithCallbacks(boundary, [consumer]), model, site, caller));
                             continue;
                         }
                         method = method.PartialImplementationPart ?? method;
@@ -643,7 +646,10 @@ public sealed partial class Program
                         var destination = GetKey(target);
                         _methods.TryAdd(destination, new(method.ToDisplayString(), target.SyntaxTree.FilePath, GetLine(target), target.ToString(), method.ContainingAssembly.Name));
                         var callbacks = site.Ancestors().TakeWhile(x => x != caller).OfType<AnonymousFunctionExpressionSyntax>().Select(x => SynchronousConsumer(model, x)).ToArray();
-                        calls.Add(WithCallbacks(new(key, GetLine(site), site.SpanStart, site.Span.End, destination, site.ToString()), callbacks));
+                        if (consumer != null)
+                            callbacks = callbacks.Prepend(consumer).ToArray();
+                        var edge = new Edge(key, GetLine(site), site.SpanStart, site.Span.End, destination, site.ToString());
+                        calls.Add(WithConditions(WithCallbacks(edge, callbacks), model, site, caller));
                         outgoingMethods.Enqueue(target);
                     }
                 }

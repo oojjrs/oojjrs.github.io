@@ -145,11 +145,16 @@ function inventory(root,changed,cache,projectRoot){
     }
     return {root,files,unity,implicitUsings,projectConfiguration,signature:digest(JSON.stringify([root,unity?.context,...files]))}
 }
-function proofGraph(variants){
+function proofGraph(variants,inspectUncalled){
     const methods={},paths=new Map(),sites=[],ids=new Map(),collections=new Map()
-    function site(edge, key){
-        const {Receivers,Current,...rest}=edge
-        const info={...rest,Caller:key(edge.Caller),Target:key(edge.Target)}
+    function describe(edge,key){
+        const {Receivers,Current,ConditionalSymbols,...rest}=edge
+        const info={...rest,Caller:key(edge.Caller)}
+        if(ConditionalSymbols)info.conditionalSymbols=ConditionalSymbols
+        return info
+    }
+    function site(edge,key){
+        const info={...describe(edge,key),Target:key(edge.Target)}
         const id=JSON.stringify(info)
         if(!ids.has(id)){
             ids.set(id,sites.length)
@@ -169,7 +174,7 @@ function proofGraph(variants){
         for(const [id,m] of Object.entries(graph.methods))methods[key(id)]=m
         for(const changed of graph.targets){
             const start=paths.size
-            function expand(target,route,seen){
+            function expand(target,route,seen,noSourceCaller){
                 if(seen.has(target))throw Error('Recursive callee requires confirmation: '+target)
                 if(paths.size>=128)throw Error('Caller path limit reached')
                 const next=graph.calls.filter(e=>e.Caller===target)
@@ -177,9 +182,9 @@ function proofGraph(variants){
                 if(target===changed||!next.length||boundaries.length||graph.methods[target].Assembly!==graph.methods[changed].Assembly){
                     const sequence=route.map(e=>site(e,key))
                     const id=JSON.stringify([build,changed,target,sequence])
-                    paths.set(id,{changed:key(changed),target:key(target),route:sequence,builds:[build],boundaries:boundaries.map(e=>({...e,Caller:key(target)}))})
+                    paths.set(id,{changed:key(changed),target:key(target),route:sequence,builds:[build],boundaries:boundaries.map(e=>describe(e,key)),noSourceCaller})
                 }
-                for(const edge of next)expand(edge.Target,[...route,edge],new Set([...seen,target]))
+                for(const edge of next)expand(edge.Target,[...route,edge],new Set([...seen,target]),noSourceCaller)
             }
             function visit(current,route,seen,receivers){
                 if(seen.has(current))throw Error('Recursive path requires confirmation: '+current)
@@ -188,8 +193,11 @@ function proofGraph(variants){
                 if(graph.entries.includes(current)){
                     expand(changed,route,new Set())
                 }else if(!incoming.length){
-                    if(current!==changed||!graph.methods[current].AutoAccessor)throw Error('Unresolved entry: '+current+' in '+build)
-                    paths.set(key(changed),{changed:key(changed),target:key(changed),unreferencedAutoAccessor:true,route:[],builds:[build],boundaries:[]})
+                    if(current===changed&&graph.methods[current].AutoAccessor)
+                        paths.set(key(changed),{changed:key(changed),target:key(changed),unreferencedAutoAccessor:true,route:[],builds:[build],boundaries:[]})
+                    else if(inspectUncalled&&graph.methods[current])
+                        expand(changed,route,new Set(),key(current))
+                    else throw Error('Unresolved entry: '+current+' in '+build)
                 }
                 for(const edge of incoming){
                     const candidates=receivers && edge.Receivers ? receivers.filter(r=>edge.Receivers.includes(r)) : edge.Receivers
@@ -225,7 +233,7 @@ function database(home){
     db.exec('pragma busy_timeout=5000;create table if not exists approved(key text primary key, record text not null)')
     return db
 }
-function analyze(home,snapshot,targets,Preview){
+function analyze(home,snapshot,targets,Preview,inspectUncalled){
     const builds=path.join(home,'$Trash','tracer')
     fs.mkdirSync(builds,{recursive:true})
     const output=fs.mkdtempSync(path.join(builds,'build-'))
@@ -244,7 +252,7 @@ function analyze(home,snapshot,targets,Preview){
         const builds=Object.values(variants).filter(Boolean)
         const gaps=builds.flatMap(build=>build.gaps||[])
         const incomplete=gaps.length&&builds.some(build=>build.collections.length)?gaps.slice(0,5).join(', '):null
-        const graph=SourceOnly||incomplete?{methods:{},sites:[],paths:[]} : proofGraph(variants)
+        const graph=SourceOnly||incomplete?{methods:{},sites:[],paths:[]} : proofGraph(variants,inspectUncalled)
         if(SourceOnly)graph.sourceTargets=targets
         else if(incomplete)graph.incomplete=incomplete
         if(SourceOnly||incomplete){
@@ -268,7 +276,7 @@ function preview(home,root,dir,files,projectRoot){
     const targets=Object.fromEntries(changed.map(f=>[path.relative(snapshot.root,f).replaceAll('\\','/'),[[1,2147483647]]]))
     return analyze(home,snapshot,targets,true)
 }
-function prepare(home,root,tmp,data,previous){
+function prepare(home,root,tmp,data,previous,settings){
     const edits=new Map()
     for(const [file,analysis] of Object.entries(data.analysis)){
         if(!/\.cs$/i.test(file)||(analysis.excluded&&!/(^|\/)(Library\/PackageCache|Packages)\/com\.oojjrs\./.test(file)))continue
@@ -285,7 +293,8 @@ function prepare(home,root,tmp,data,previous){
         if(snapshot.files.get(name)!==data.files[file])throw Error('Missing or changed C# source '+file)
         targets[name]=edits.get(file)
     }
-    const key=digest(JSON.stringify([version,snapshot.root,targets,Object.keys(targets).map(f=>snapshot.files.get(f)),data.guide.scope]))
+    const inspectUncalled=settings?.inspectUncalled===true
+    const key=digest(JSON.stringify([version,inspectUncalled,snapshot.root,targets,Object.keys(targets).map(f=>snapshot.files.get(f)),data.guide.scope]))
     function attach(trace){
         if(process.platform==='win32'){
             const files=trace.sourceFiles||[...new Set(Object.values(trace.evidence.methods).map(m=>m.File))]
@@ -308,7 +317,7 @@ function prepare(home,root,tmp,data,previous){
             if(cached.key===key&&cached.fingerprint===snapshot.signature)return attach(cached)
         }
     }finally{db.close()}
-    const graph=analyze(home,snapshot,targets,false)
+    const graph=analyze(home,snapshot,targets,false,inspectUncalled)
     if(snapshot.signature!==collect().signature)throw Error('Sources changed during trace')
     return attach({key,fingerprint:snapshot.signature,evidence:graph})
 }
@@ -323,7 +332,7 @@ function required(trace){
         return proofs
     }
     const groups=new Map()
-    graph.paths.forEach(({changed,target,builds,emptyUncalledOverride,unreferencedAutoAccessor,boundaries},i)=>{
+    graph.paths.forEach(({changed,target,builds,emptyUncalledOverride,unreferencedAutoAccessor,noSourceCaller,route,boundaries},i)=>{
         const method=graph.methods[target]
         const key=JSON.stringify([changed,target,builds])
         if(!groups.has(key)){
@@ -331,13 +340,20 @@ function required(trace){
             proofs['trace#'+groups.size]=record
             groups.set(key,record)
         }
-        groups.get(key).paths.push(i)
+        const group=groups.get(key)
+        group.paths.push(i)
+        if(noSourceCaller&&!(group.noSourceCallers||[]).includes(noSourceCaller))
+            (group.noSourceCallers??=[]).push(noSourceCaller)
+        const conditions=[...route.map(id=>graph.sites[id]),...boundaries].filter(e=>e.conditionalSymbols)
+        if(conditions.length)
+            (group.conditionalSymbols??={})[i]=conditions.map(e=>e.conditionalSymbols)
     })
     return proofs
 }
 function remember(home,trace,verdict){
     if(!trace?.evidence||trace.evidence.unity?.sourceOnly||trace.evidence.incomplete)return
     const {evidence,...identity}=trace
+    if(evidence.sites.some(s=>s.conditionalSymbols)||evidence.paths.some(p=>p.noSourceCaller||p.boundaries.some(b=>b.conditionalSymbols)))return
     const guarantees=Object.entries(required(trace)).map(([id,target])=>({...target,reason:verdict.resolutions[id].reason}))
     const sourceFiles=[...new Set(Object.values(evidence.methods).map(m=>m.File))]
     const record={...identity,guarantees,sourceFiles,projectConfiguration:evidence.projectConfiguration,collections:evidence.collections,responsibilities:evidence.responsibilities,consumers:evidence.consumers,editorConsumers:evidence.editorConsumers,sites:evidence.sites,paths:evidence.paths,source:verdict.source,unity:evidence.unity}

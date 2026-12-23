@@ -344,7 +344,7 @@ function Install-StyleReview {
     $missing = @()
     if (Test-Path -LiteralPath $release) {
         Assert-NoReparsePointsInTree $release
-        $required = @('review.cjs','guidance.cjs','file.cjs','knowledge.cjs','similar.cjs','example-index.cjs','syntax/examples.gz','decisions.sqlite','catalog.sqlite','evidence.sqlite','$Trash/build/bin/Scan/release/Scan.dll')
+        $required = @('review.cjs','guidance.cjs','file.cjs','knowledge.cjs','similar.cjs','precedents.cjs','implementations.cjs','example-index.cjs','syntax/examples.gz','syntax/bodies.gz','decisions.sqlite','catalog.sqlite','evidence.sqlite','$Trash/build/bin/Scan/release/Scan.dll')
         $missing = @($required | Where-Object { -not [IO.File]::Exists((Join-Path $release "StyleReview/$_")) })
         if (-not $missing.Count) {
             Write-Verbose "StyleReview $revision already installed."
