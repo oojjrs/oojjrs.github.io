@@ -126,6 +126,31 @@ test('layer ownership follows the active rule from planning to review even witho
     assert.deepEqual(design.focus(['Plugins/A.cs'],[],guide).compare,{})
 })
 
+test('entity boundaries apply to shared and private state before implementation and during review',()=>{
+    const application={repo:'Example',subject:'Currency',label:'notify an entity, display an amount'}
+    const rule={event:37,topic:'entity.unit',label:'entity',condition:'state',application}
+    const guide={scope:'code/csharp',rules:[rule],passages:[]}
+    for(const file of ['Shared/Inventory.cs','Server/Secrets.cs','Client/Displays.cs']){
+        const plan=design.focus([file],[],guide)
+        assert.deepEqual(plan.rules,[rule])
+        const required=design.obligations(plan)
+        const storage='contract#intent#entityStorage'
+        const notification='contract#intent#entityNotification'
+        assert.equal(required[storage].check,plan.compare.entityStorage)
+        assert.equal(required[notification].check,plan.compare.entityNotification)
+        const answers={
+            [storage]:{result:'false_positive',reason:'Currency owns the state'},
+            [notification]:{result:'finding',reason:'Split amount and unit signals'}
+        }
+        assert.deepEqual(design.missing({required},answers),[])
+        for(const key of [storage,notification])
+            assert.ok(design.missing({required},{...answers,[key]:undefined}).some(e=>e.startsWith(key)))
+    }
+    assert.deepEqual(design.focus(['Assets/Plugins/ThirdParty.cs'],[],guide).compare,{})
+    assert.deepEqual(design.focus(['Assets/Ui.prefab'],[],guide).compare,{})
+    assert.deepEqual(design.focus(['Client/Local.cs'],[],{...guide,rules:[]}).compare,{})
+})
+
 test('only applicable first-party contracts follow planned files and later additions',()=>{
     const plan=(files,scope)=>Object.keys(design.focus(files,[],{scope,rules:[],passages:[]}).compare)
     assert.deepEqual(plan(['Entity/TileManager.cs']),['recordRefresh'])

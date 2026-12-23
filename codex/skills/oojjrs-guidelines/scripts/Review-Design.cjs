@@ -23,6 +23,12 @@ function includeContracts(files,studies,guide,topics,units,compare,context){
     const library=(guide.scope||'').split(',').some(scope=>/^(?:code|unity)\/library(?:\/|$)/.test(scope))
     const paths=files.filter(f=>/\.cs$/i.test(f)&&(library||!/(^|\/)(?:Packages|Library|Plugins)\//i.test(f)))
     if(!paths.length)return
+    const entity=guide.rules.find(r=>r.topic==='entity.unit')
+    if(entity){
+        topics.add(entity.topic)
+        compare.entityStorage='공유·서버 전용·클라이언트 전용 데이터에서 각각 무엇을 하나의 대상으로 관리하는지 먼저 정한다. 기본형은 형식을, 엔터티는 그 값의 맥락을 표현한다. 속성이 하나뿐인 초기 구현에서도 대상의 의미를 보존하는지 확인한다. 그 자체로 완결된 단순 값이나 표시·계산용 조회까지 감싸지 않는다.'
+        compare.entityNotification='같은 대상의 변경을 누가 등록하고 발행하며 구독자가 무엇을 다시 읽는지 확인한다. 한 엔터티의 필드마다 별도 알림을 만들지 않는다. 엔터티별 묶음 통지나 변경 신호 후 소유자 재조회도 가능하다. 구독자에게 엔터티 객체를 항상 넘기거나 여러 영역에 같은 타입을 강제하지 않는다.'
+    }
     const layers=guide.rules.some(r=>r.topic==='architecture.layers')
     if(layers){
         topics.add('architecture.layers')
@@ -108,7 +114,7 @@ function focus(files,examples,guide,context){
     }
     if(files.some(f=>/(^|\/)Program\.cs$/i.test(f)))units.add('log.L116')
     const rules=guide.rules.filter(r=>topics.has(r.topic)||excluded.has(r.event))
-        .map(({event,topic,label,condition})=>({event,topic,label,condition}))
+        .map(({event,topic,label,condition,application})=>application?{event,topic,label,condition,application}:{event,topic,label,condition})
     const passages=guide.passages.filter(r=>units.has(r.id)).map(({id,path,start,body})=>({id,path,start,body}))
     const boundary=guide.references?.find(r=>r.id==='hub.client.boundary')
     if(boundary&&units.has(boundary.id))passages.push(boundary)
@@ -172,6 +178,7 @@ function missing(data,resolutions){
 
 const instructions=[
     'Use focus for the current rules and compare them with the actual references. excludedTopics and notEvidenceFor limit what a reference supports. A collection mutation in an old example is not permission to expose mutable state. Distinguish confirmed rules, design comparisons, code conventions and actual bugs.',
+    'For entityStorage and entityNotification evaluate each domain object separately, including server-only secrets and client-only display state. Follow actual writes, the publication channel and subscribers. Name the semantic type and the relevant files and lines for each. Storing fields independently and publishing field-by-field are independent violations. An entity with one attribute may still carry meaning lost by a primitive. A scalar projection, independent setting, ordinary callback or scoped invalidation followed by a reread is not by itself evidence of a split. Do not require identical types across layers, an event where none is needed or one particular payload shape. If the boundary is unclear, state the missing context.',
     'For layerDirection and presentation follow the actual request, state owner, notification and subscriber. Check both successful and failed outcomes even when they share callbacks. Report each new reverse dependency with the changed calls and lines, including copies of legacy exceptions. A requested screen transition does not assign its execution to the network layer. Distinguish subscription callbacks, designated first activation and presentation-owned actions. Do not prescribe helper count or names based only on a peer.',
     'Check recordRefresh against the existing-Id branch and its secondary indexes. Distinguish the Manager contract from reachable state changes. For identityLocation and identityCommit check the same installation started from another working directory and interruption before persistence completes. For responseSuccess trace the source of success separately from payload count, batching and reset. If a check has no corresponding operation, explain why it does not apply and do not demand a new feature. Never infer reachability from the check itself.',
     'For each contract#intent# key inspect the actual declarations and calls. Check queue mutations independently of buffer ownership. Separate request setup, termination of a one-shot subscription, notification filtering and authoritative lookup. A different setup location alone is not a violation if it follows the applicable Command rule. A persistent listener is not automatically one-shot. Cite actual members and lines. If sources disagree, explain which contract controls or defer the issue. Never promote an example into a global rule.',
