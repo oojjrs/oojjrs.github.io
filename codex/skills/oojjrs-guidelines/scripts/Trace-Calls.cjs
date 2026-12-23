@@ -11,7 +11,7 @@ const source=path.join(tool,'Program.cs')
 const project=path.join(tool,'CallTrace.csproj')
 const {resolveUnity}=require('./Unity-Trace.cjs')
 const sources=require('./Review-Sources.cjs')
-const version=digest([__filename,require.resolve('./Review-Code.cjs'),require.resolve('./Review-Sources.cjs'),require.resolve('./Review-Lookup.cjs'),require.resolve('./Unity-Trace.cjs'),source,path.join(tool,'Dispatch.cs'),path.join(tool,'ReviewFacts.cs'),path.join(tool,'Consumers.cs'),path.join(tool,'Responsibilities.cs'),project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
+const version=digest([__filename,require.resolve('./Review-Code.cjs'),require.resolve('./Review-Origins.cjs'),require.resolve('./Review-Design.cjs'),require.resolve('./Review-Sources.cjs'),require.resolve('./Review-Lookup.cjs'),require.resolve('./Unity-Trace.cjs'),source,path.join(tool,'Dispatch.cs'),path.join(tool,'ReviewFacts.cs'),path.join(tool,'Consumers.cs'),path.join(tool,'Responsibilities.cs'),project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
 
 function inventory(root,changed,cache,projectRoot){
     const temporary=path.resolve(root,'$Trash')
@@ -83,12 +83,14 @@ function inventory(root,changed,cache,projectRoot){
     if(selected.size!==1)throw Error('Multiple compilation units need separate caller evidence')
     const definition=[...selected][0]
     const folder=definition?path.posix.dirname(definition):'.'
-    let unity=null
+    let unity=null,projectConfiguration
     let implicitUsings=false
     let includes
     let assets,base,settings
     if(definition.endsWith('.csproj')){
         const xml=read(definition)
+        const declared=xml.replace(/<!--[\s\S]*?-->/g,'')
+        projectConfiguration={file:definition,declared:[...declared.matchAll(/<(TargetFrameworks?|OutputType|StartupObject)>\s*([\w.;+-]+)\s*<\/\1>/gi)].map(m=>m[0]).slice(0,8)}
         if(/<Using\b/i.test(xml))throw Error('Custom global imports in '+definition)
         implicitUsings=/<ImplicitUsings>\s*(enable|true)\s*<\/ImplicitUsings>/i.test(xml)
         if(implicitUsings&&!/<Project\s+Sdk="Microsoft\.NET\.Sdk"/i.test(xml))throw Error('Unresolved SDK imports')
@@ -141,7 +143,7 @@ function inventory(root,changed,cache,projectRoot){
         const projectSources=packageTarget?null:[...files.keys()].filter(f=>/\.cs$/i.test(f))
         unity=resolveUnity(root,assets,base,settings,read,track,projectSources,new Set(names),path.relative(root,cache).replaceAll('\\','/'))
     }
-    return {root,files,unity,implicitUsings,signature:digest(JSON.stringify([root,unity?.context,...files]))}
+    return {root,files,unity,implicitUsings,projectConfiguration,signature:digest(JSON.stringify([root,unity?.context,...files]))}
 }
 function proofGraph(variants){
     const methods={},paths=new Map(),sites=[],ids=new Map(),collections=new Map()
@@ -185,7 +187,10 @@ function proofGraph(variants){
                 const incoming=graph.edges.filter(edge=>edge.Target===current)
                 if(graph.entries.includes(current)){
                     expand(changed,route,new Set())
-                }else if(!incoming.length)throw Error('Unresolved entry: '+current+' in '+build)
+                }else if(!incoming.length){
+                    if(current!==changed||!graph.methods[current].AutoAccessor)throw Error('Unresolved entry: '+current+' in '+build)
+                    paths.set(key(changed),{changed:key(changed),target:key(changed),unreferencedAutoAccessor:true,route:[],builds:[build],boundaries:[]})
+                }
                 for(const edge of incoming){
                     const candidates=receivers && edge.Receivers ? receivers.filter(r=>edge.Receivers.includes(r)) : edge.Receivers
                     if(candidates?.length===0)continue
@@ -247,6 +252,7 @@ function analyze(home,snapshot,targets,Preview){
             for(const build of builds)for(const change of build.collections)changes.set(JSON.stringify(change),change)
             graph.collections=[...changes.values()]
         }
+        if(snapshot.projectConfiguration)graph.projectConfiguration=snapshot.projectConfiguration
         graph.responsibilities=responsibilities
         graph.consumers=variants.normal.consumers
         if(variants.unity&&JSON.stringify(variants.unity.consumers)!==JSON.stringify(graph.consumers))
@@ -317,11 +323,11 @@ function required(trace){
         return proofs
     }
     const groups=new Map()
-    graph.paths.forEach(({changed,target,builds,emptyUncalledOverride,boundaries},i)=>{
+    graph.paths.forEach(({changed,target,builds,emptyUncalledOverride,unreferencedAutoAccessor,boundaries},i)=>{
         const method=graph.methods[target]
         const key=JSON.stringify([changed,target,builds])
         if(!groups.has(key)){
-            const record={changed,target,method:method.Name,assembly:method.Assembly,builds,paths:[],emptyUncalledOverride,boundaries:boundaries.map(e=>[e.Line,e.Target])}
+            const record={changed,target,method:method.Name,assembly:method.Assembly,builds,paths:[],emptyUncalledOverride,unreferencedAutoAccessor,boundaries:boundaries.map(e=>[e.Line,e.Target])}
             proofs['trace#'+groups.size]=record
             groups.set(key,record)
         }
@@ -334,9 +340,9 @@ function remember(home,trace,verdict){
     const {evidence,...identity}=trace
     const guarantees=Object.entries(required(trace)).map(([id,target])=>({...target,reason:verdict.resolutions[id].reason}))
     const sourceFiles=[...new Set(Object.values(evidence.methods).map(m=>m.File))]
-    const record={...identity,guarantees,sourceFiles,collections:evidence.collections,responsibilities:evidence.responsibilities,consumers:evidence.consumers,editorConsumers:evidence.editorConsumers,sites:evidence.sites,paths:evidence.paths,source:verdict.source,unity:evidence.unity}
+    const record={...identity,guarantees,sourceFiles,projectConfiguration:evidence.projectConfiguration,collections:evidence.collections,responsibilities:evidence.responsibilities,consumers:evidence.consumers,editorConsumers:evidence.editorConsumers,sites:evidence.sites,paths:evidence.paths,source:verdict.source,unity:evidence.unity}
     const db=database(home)
     try{db.prepare('insert or replace into approved values(?,?)').run(trace.key,JSON.stringify(record))}
     finally{db.close()}
 }
-module.exports={preview,prepare,required,remember}
+module.exports={preview,prepare,required,remember,ranges}

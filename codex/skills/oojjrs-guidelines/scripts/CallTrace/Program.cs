@@ -22,6 +22,7 @@ public sealed partial class Program
 
     private sealed record Method(string Name, string File, int Line, string Body, string Assembly)
     {
+        public bool AutoAccessor { get; init; }
         public bool EmptyOverride { get; init; }
     }
 
@@ -461,6 +462,8 @@ public sealed partial class Program
                 _entries.Add(key);
             _methods[key] = new(symbol.ToDisplayString(), target.SyntaxTree.FilePath, GetLine(target), target.ToString(), symbol.ContainingAssembly.Name)
             {
+                AutoAccessor = property != null && target is AccessorDeclarationSyntax { Body: null, ExpressionBody: null }
+                    && property.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field => field.IsImplicitlyDeclared && SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, property)),
                 EmptyOverride = symbol.IsOverride && target is MethodDeclarationSyntax { Body.Statements.Count: 0, ExpressionBody: null }
             };
             if (target.ContainsDiagnostics || symbol.IsAbstract || (symbol.ContainingType.TypeKind == TypeKind.Interface))

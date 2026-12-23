@@ -119,6 +119,45 @@ const {verdict}=require('../skills/oojjrs-guidelines/scripts/Review-Code.cjs')
 const traceCalls=require('../skills/oojjrs-guidelines/scripts/Trace-Calls.cjs')
 const {resolveUnity}=require('../skills/oojjrs-guidelines/scripts/Unity-Trace.cjs')
 
+function traceProperty(t,source){
+    const {root,files,put}=setup(t)
+    put('Entry.cs',source)
+    const dir=path.join(root,'$Trash','review')
+    fs.mkdirSync(dir,{recursive:true})
+    const data={files:Object.fromEntries(files),analysis:{'Entry.cs':{}},guide:{scope:'code/csharp'}}
+    return traceCalls.prepare(dir,root,path.join(dir,'round'),data)
+}
+
+test('auto accessors without direct references stay visible beside real reads and writes',t=>{
+    const trace=traceProperty(t,`
+class Entry {
+    static int Incoming { get; set; }
+    static int Outgoing { get; set; }
+    static void Main() { Outgoing = Incoming; }
+}`)
+    const checks=Object.values(traceCalls.required(trace))
+    const unused=checks.filter(check=>check.unreferencedAutoAccessor)
+    assert.deepEqual(unused.map(check=>check.method).sort(),['Entry.Incoming.set','Entry.Outgoing.get'])
+    for(const check of unused)
+        assert.deepEqual(trace.evidence.paths[check.paths[0]].route,[])
+    const used=checks.filter(check=>!check.unreferencedAutoAccessor&&!check.method.includes('Main'))
+    assert.deepEqual(used.map(check=>check.method).sort(),['Entry.Incoming.get','Entry.Outgoing.set'])
+    for(const check of used){
+        const route=trace.evidence.paths[check.paths[0]].route
+        assert.equal(route.length,1)
+        const site=trace.evidence.sites[route[0]]
+        assert.equal(trace.evidence.methods[site.Caller].Name,'Entry.Main()')
+    }
+})
+
+test('an uncalled getter with executable code still blocks review',t=>{
+    assert.throws(()=>traceProperty(t,`
+class Entry {
+    static int Value { get { return 1; } }
+    static void Main() {}
+}`),/Unresolved entry: Entry\.cs:3:/)
+})
+
 function sourceReview(){
     const evidence={unity:{sourceOnly:true},sourceTargets:{'Panel.cs':[[2,4]]},sites:[],paths:[],methods:{}}
     const trace={evidence}
