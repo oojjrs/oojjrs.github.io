@@ -10,6 +10,36 @@ public sealed partial class Program
 
     private sealed record Guard(string File, int Line, int Offset, int Declaration, string Kind);
 
+    private sealed record NamedDeclaration(string File, int Line, string Owner, string Name);
+
+    private static NamedDeclaration? ChangedName(SyntaxNode node, int[][] ranges)
+    {
+        var identifier = node switch
+        {
+            BaseTypeDeclarationSyntax type => type.Identifier,
+            DelegateDeclarationSyntax type => type.Identifier,
+            EnumMemberDeclarationSyntax member => member.Identifier,
+            PropertyDeclarationSyntax property => property.Identifier,
+            EventDeclarationSyntax member => member.Identifier,
+            MethodDeclarationSyntax method => method.Identifier,
+            LocalFunctionStatementSyntax function => function.Identifier,
+            VariableDeclaratorSyntax variable => variable.Identifier,
+            ParameterSyntax parameter => parameter.Identifier,
+            SingleVariableDesignationSyntax variable => variable.Identifier,
+            ForEachStatementSyntax loop => loop.Identifier,
+            _ => default
+        };
+        if (identifier.RawKind == 0 || identifier.IsMissing || identifier.ValueText == "_")
+            return null;
+
+        var line = identifier.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+        if (ranges.Any(r => (r[0] <= line) && (line <= r[1])) == false)
+            return null;
+
+        var owner = node.AncestorsAndSelf().OfType<BaseTypeDeclarationSyntax>().FirstOrDefault();
+        return new(node.SyntaxTree.FilePath, line, owner?.Identifier.ValueText ?? string.Empty, identifier.ValueText);
+    }
+
     private static bool ChecksAbsence(ExpressionSyntax condition)
     {
         return condition.DescendantNodesAndSelf().Any(n => n is LiteralExpressionSyntax { Token.Text: "null" } or MemberAccessExpressionSyntax { Name.Identifier.ValueText: "HasValue" } or InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "TryGetValue" } });

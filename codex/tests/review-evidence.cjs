@@ -151,6 +151,35 @@ test('merging a missing value requires a specification or a pre-task contract',(
     assert.equal(run({basis:'distinct',proof}),'pass')
 })
 
+test('semantic review needs the first layer too and cannot dismiss missing tokens',()=>{
+    const key='contract#names#0'
+    const group={File:'Client.cs',Owner:'Panel',Line:1,tokens:['Skin','Preview'],names:[[1,'SkinPreview']]}
+    const packet={required:{[key]:group},sources:[{file:'Client.cs',source:'SkinPreview Value;'}]}
+    const run=layers=>decide(packet,{[key]:{result:'false_positive',reason:'check both layers',layers}},'pass','')
+    const Preview={basis:'role',line:1,why:'preview'}
+    assert.equal(run({Preview}).decision,'blocked')
+    assert.equal(run({Preview,Skin:{basis:'structure',line:10,why:'no such line'}}).decision,'blocked')
+    const rejected=run({Preview,Skin:{basis:'missing',why:'only the proposed spelling'}})
+    assert.equal(rejected.decision,'changes')
+    assert.equal(rejected.findings.length,1)
+    assert.equal(rejected.resolutions[key].result,'finding')
+})
+
+test('connected model plus role and a single atomic name each have valid evidence',()=>{
+    const key='contract#names#0'
+    const group={File:'Tile.cs',Owner:'Tile',Line:1,tokens:['Tile','Record','Nickname']}
+    const packet={required:{[key]:group},origins:{files:[{file:'Tile.cs',kind:'new',ranges:[[1,5]]}]}}
+    const layers={
+        Tile:{basis:'structure',line:1,why:'owns the state'},
+        Record:{basis:'role',line:3,why:'Tile.Record stores a TileRecord'},
+        Nickname:{basis:'structure',line:4,why:'one display name'}
+    }
+    const answer={result:'false_positive',reason:'owner and stored value',layers}
+    assert.equal(decide(packet,{[key]:answer},'pass','').decision,'pass')
+    layers.Record.line=9
+    assert.equal(decide(packet,{[key]:answer},'pass','').decision,'blocked')
+})
+
 test('reused trace evidence still requires the same decisions',()=>{
     assert.deepEqual(evidence.checks({...trace.evidence,guarantees:[]}),required)
 })

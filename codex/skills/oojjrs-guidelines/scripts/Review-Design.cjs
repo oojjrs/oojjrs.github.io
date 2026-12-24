@@ -19,6 +19,11 @@ function scopeFor(files,scopes){
     return [...result].join(',')
 }
 
+function nameTokens(name){
+    return name.replace(/(\p{Ll}|\p{N})(\p{Lu})/gu,'$1 $2').replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu,'$1 $2')
+        .split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(word=>word[0].toUpperCase()+word.slice(1))
+}
+
 function includeContracts(files,studies,guide,topics,units,compare,context){
     const library=(guide.scope||'').split(',').some(scope=>/^(?:code|unity)\/library(?:\/|$)/.test(scope))
     const paths=files.filter(f=>/\.cs$/i.test(f)&&(library||!/(^|\/)(?:Packages|Library|Plugins)\//i.test(f)))
@@ -55,6 +60,11 @@ function includeContracts(files,studies,guide,topics,units,compare,context){
     }
     if(library)return
     const names=paths.map(f=>f.split('/').at(-1).slice(0,-3))
+    if(guide.rules.some(r=>r.topic==='naming.structure')){
+        topics.add('naming.structure')
+        for(const id of ['cs.22','naming.L5','naming.1','naming.2','naming.3','naming.4','naming.5','naming.L17','naming.L18','naming.L20','naming.L21','naming.L22','naming.L26','naming.L27'])units.add(id)
+        compare.nameLayers='명명 전에 파일과 선언마다 첫 토큰부터 각 토큰이 가리키는 실제 소유·구조·관계·역할과 바로 다음 토큰으로 이어지는 근거를 짚는다. 파일명 분해는 후보일 뿐이다. 요구 문장에 나온 명사, 무관한 다른 영역의 동명 필드, 같은 이름을 복제한 함수·이벤트만으로 독립 계층을 만들지 않는다. 실제 모델에 없는 경계는 제거하고 하나의 개념은 한 토큰으로 둔다. 기존 계약·외부 명칭을 지키고 판단이 갈리면 작명 전에 후보와 이유를 묻는다.'
+    }
     const matches=pattern=>names.some(name=>pattern.test(name))
     const client=paths.some(f=>!/(^|\/)Server\//i.test(f))
     if(layers&&client){
@@ -137,12 +147,33 @@ function focus(files,examples,guide,context){
     const passages=guide.passages.filter(r=>units.has(r.id)).map(({id,path,start,body})=>({id,path,start,body}))
     const boundary=guide.references?.find(r=>r.id==='hub.client.boundary')
     if(boundary&&units.has(boundary.id))passages.push(boundary)
-    return {rules,passages,compare}
+    const plan={rules,passages,compare}
+    if(compare.nameLayers){
+        plan.names=files.filter(f=>/\.cs$/i.test(f)&&!/(^|\/)(?:Packages|Library|Plugins)\//i.test(f))
+            .map(file=>({file,tokens:nameTokens(file.split('/').at(-1).slice(0,-3))}))
+    }
+    return plan
 }
 
-function obligations(plan){
+function obligations(plan,trace){
     const items={}
     for(const [topic,check] of Object.entries(plan.compare))items['contract#intent#'+topic]={check}
+    if(!plan.names)return items
+    const files=new Set(plan.names.map(f=>f.file))
+    const groups=new Map()
+    for(const {File,Line,Owner,Name} of (trace?.evidence||trace)?.declarations||[]){
+        if(!files.has(File))continue
+        const id=JSON.stringify([File,Owner])
+        if(!groups.has(id))groups.set(id,{File,Line,Owner,names:[],tokens:new Set()})
+        const group=groups.get(id)
+        const tokens=nameTokens(Name)
+        if(!tokens.length)continue
+        group.names.push([Line,Name])
+        for(const token of tokens)group.tokens.add(token)
+    }
+    for(const [i,group] of [...groups.values()].entries()){
+        if(group.tokens.size)items['contract#names#'+i]={...group,tokens:[...group.tokens]}
+    }
     return items
 }
 

@@ -63,6 +63,29 @@ class Entry { static void Main() { Hub.Net.Receive("One"); Hub.Net.Create("One")
     assert.ok(presentation.every(x=>x.Owner.includes('Hub.Net.Receive')))
 })
 
+test('semantic names come from declarations, not references, comments or string contents',t=>{
+    const {result}=scenario(t,`
+using System;
+record TileRecord(int RegionId);
+class Tile {
+    public TileRecord Record { get; private set; }
+    public event Action<TileRecord> OnRecordChanged;
+    public void SetRecord(TileRecord record) {
+        Record = record;
+        OnRecordChanged?.Invoke(record);
+        Console.WriteLine("BogusName");
+    }
+}
+class Entry { static void Main() { new Tile().SetRecord(new TileRecord(1)); } }
+`.trimStart())
+    const sites=result.evidence.declarations
+    assert.deepEqual(sites.filter(s=>s.Owner==='Tile').map(s=>[s.Line,s.Name]),[
+        [3,'Tile'],[4,'Record'],[5,'OnRecordChanged'],[6,'SetRecord'],[6,'record']
+    ])
+    assert.deepEqual(sites.filter(s=>s.Owner==='TileRecord').map(s=>s.Name),['TileRecord','RegionId'])
+    assert.equal(sites.some(s=>s.Name==='BogusName'),false)
+})
+
 test('changed guard sites distinguish framework helpers from unrelated names and ordinary control flow',t=>{
     const {result}=scenario(t,`
 using System;

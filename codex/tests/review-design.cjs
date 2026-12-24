@@ -190,6 +190,32 @@ test('guard decisions start with actual boundaries and stay mandatory without ex
     assert.deepEqual(design.focus(['Assets/Plugins/Vendor.cs'],[],guide).compare,{})
 })
 
+test('semantic layers follow active first-party names from file planning to fresh and cached declarations',()=>{
+    const guide={scope:'code/csharp',rules:[{event:-32,topic:'naming.structure'}],passages:[{id:'cs.22'},{id:'naming.1'}]}
+    const File='Client/Hub.ProfileView.cs'
+    const files=[File,'Plugins/External.cs','UI.prefab']
+    const plan=design.focus(files,[],guide)
+    assert.deepEqual(plan.names,[{file:File,tokens:['Hub','Profile','View']}])
+    assert.ok(plan.compare.nameLayers)
+    assert.deepEqual(plan.passages.map(p=>p.id),['cs.22','naming.1'])
+    const declarations=[
+        {File,Line:2,Owner:'Profile',Name:'_userName'},
+        {File,Line:3,Owner:'Profile',Name:'OnUserNameChanged'},
+        {File,Line:6,Owner:'Account',Name:'Username'},
+        {File:files[1],Line:7,Owner:'External',Name:'VendorProperty'}
+    ]
+    const required=design.obligations(plan,{evidence:{declarations}})
+    assert.deepEqual(required,design.obligations(plan,{declarations,guarantees:[]}))
+    assert.deepEqual(required['contract#names#0'].tokens,['User','Name','On','Changed'])
+    assert.deepEqual(required['contract#names#1'].tokens,['Username'])
+    assert.equal(required['contract#names#2'],undefined)
+    for(const input of [{...guide,scope:'code/csharp,unity/library'},{...guide,rules:[]}]){
+        const other=design.focus(files,[],input)
+        assert.equal(other.names,undefined)
+        assert.deepEqual(design.obligations(other,{declarations}),{})
+    }
+})
+
 test('only applicable first-party contracts follow planned files and later additions',()=>{
     const plan=(files,scope)=>Object.keys(design.focus(files,[],{scope,rules:[],passages:[]}).compare)
     assert.deepEqual(plan(['Entity/TileManager.cs']),['recordRefresh'])

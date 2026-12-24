@@ -29,6 +29,27 @@ function cited(data,proof){
     return methods.some(m=>m.File===file&&line>=m.Line&&(line===m.Line||m.Body?.split(/\r?\n/)[line-m.Line]?.trim()))
 }
 
+function nameResult(data,item,answer){
+    let finding=answer.result==='finding'
+    for(const token of item.tokens){
+        const layer=answer.layers?.[token]
+        if(typeof layer?.why!=='string'||!layer.why.trim())return 'unresolved'
+        if(layer.basis==='missing'){
+            finding=true
+            continue
+        }
+        if(!['structure','role','relation','fixed'].includes(layer.basis))return 'unresolved'
+        const file=layer.file||item.File
+        const line=layer.line
+        if(!Number.isInteger(line)||line<1)return 'unresolved'
+        if(cited(data,{file,line}))continue
+        const change=data.origins?.files?.find(f=>f.file===file)
+        if(!change?.ranges.some(([first,last])=>first<=line&&line<=last))return 'unresolved'
+    }
+    if(finding)return 'finding'
+    return answer.result==='false_positive'?'false_positive':'unresolved'
+}
+
 function fallbackResult(data,item,answer){
     if(answer.result==='finding'||['unsupported','conflict'].includes(answer.basis))return 'finding'
     if(answer.result!=='false_positive')return 'unresolved'
@@ -61,6 +82,7 @@ function guardResult(data,item,answer){
 
 function classify(data,key,item,answer){
     if(typeof answer.reason!=='string'||!answer.reason.trim())return 'unresolved'
+    if(key.startsWith('contract#names#'))return nameResult(data,item,answer)
     if(key.startsWith('contract#fallback#'))return fallbackResult(data,item,answer)
     if(key.startsWith('contract#guard#'))return guardResult(data,item,answer)
     if(answer.result==='pre_existing'&&cited(data,answer.proof)){
@@ -83,6 +105,8 @@ function classify(data,key,item,answer){
 }
 
 function comment(key,item,reason){
+    if(key.startsWith('contract#names#'))
+        return '- [P3] 이름의 각 계층을 실제 구조와 맞추세요 — '+item.File+':'+item.Line+'\n  '+reason
     if(key.startsWith('contract#fallback#'))
         return '- [P3] 값이 없을 때 기본값을 반환해도 되는지 확인하세요 — '+item.File+':'+item.Line+'\n  '+reason
     if(key.startsWith('contract#guard#'))
@@ -104,13 +128,14 @@ function comment(key,item,reason){
 function enforce(data,resolutions,findings,deferred){
     prefabs.enforce(data,resolutions,findings,deferred,cited)
     for(const [key,item] of Object.entries(data.required)){
-        if(!/^contract#(parse|screen|guard|fallback)#/.test(key))continue
+        if(!/^contract#(parse|screen|guard|fallback|names)#/.test(key))continue
         const answer=resolutions[key]||{}
         const result=classify(data,key,item,answer)
         const reason=typeof answer.reason==='string'&&answer.reason.trim()||'근거 누락'
         resolutions[key]={...answer,result,reason}
         if(result==='unresolved'){
-            if(key.startsWith('contract#fallback#'))deferred.add(key+' '+item.File+':'+item.Line+' 부재와 기본값을 구분할 필요가 없는 근거 또는 구별 방법 확인 필요')
+            if(key.startsWith('contract#names#'))deferred.add(key+' '+item.File+' '+item.Owner+' 이름의 토큰별 근거 확인 필요')
+            else if(key.startsWith('contract#fallback#'))deferred.add(key+' '+item.File+':'+item.Line+' 부재와 기본값을 구분할 필요가 없는 근거 또는 구별 방법 확인 필요')
             else deferred.add(key+' '+item.File+' 입력 보장·예외 처리 또는 적용 제외 근거 확인 필요')
             continue
         }
@@ -124,6 +149,9 @@ function enforce(data,resolutions,findings,deferred){
 
 const instructions=[
     prefabs.instructions,
+    'For EVERY contract#names# key, even on changes, check every [line,identifier] under this owner. Include layers in that resolution: an object keyed by EVERY exact token in tokens. Each value is {"basis":"structure"|"role"|"relation"|"fixed"|"missing"|"unknown","line":integer,"why":"short Korean explanation"}. Cite the actual code line, adding file for another project-relative source. Missing or unknown needs why but no line. Explain each adjacent boundary, including the first pair, in the resolution reason. Check all occurrences even for a reused token.',
+    'Read tokens as candidate semantic layers, not a dictionary. For each leading or intermediate domain noun point to a real connected owner, typed object, data model or implemented responsibility independently identifiable from the proposed spelling. Remove the noun mentally: what distinct code relationship would disappear? A generic payload and the task wording alone do not establish a domain object. Same-task echoes across a type, property, event and setter, similar historical suffixes and unrelated same-spelled fields elsewhere are not evidence. Trace any claimed connection. A real role, operation, naming convention or language-required repetition can be shown by behavior or an existing contract. Do not require a separate class per token.',
+    'Use fixed for an external or established binding or an excluded infrastructure declaration, citing the constraint. For unsupported boundaries use missing, result finding and a native finding identifying the precise token pair and declaration. Include [contract#names#N] with its actual index. Combine sites sharing the same naming defect in one finding with all relevant markers. Do not create a new model to justify a spelling or force a mechanical rename. Use unknown and unresolved only for concrete unavailable evidence. A group passes as false_positive only if every token and boundary is grounded.',
     'For EVERY contract#fallback# key supply result, basis and a Korean reason. Compare absence with a present value equal to the substitute. Trace both results to the consumer of this particular return, stored value or notification. A read-only projection can erase the distinction. Retaining the source elsewhere, an optional independent getter, a non-nullable return type, a missing caller, or a new caller in this task cannot justify merging the states.',
     'If the change merges these states without independent support use basis "unsupported", or "conflict" if consumers require a distinction. Return finding and include [contract#fallback#N] with its actual index in the corresponding native finding. Recommend preserving absence until the intended behavior is established. Do not invent a different substitute. When specific necessary evidence is inaccessible, use unresolved with basis "unknown". Check equivalent forms beyond the listed sites too.',
     'An exemption needs false_positive and basis "requirement" with requirement quoting the exact words that authorize this equivalence, or "existing" with proof:{file,line} citing the pre-task contract or use that demonstrates it. If the expression does not substitute a value for absence or the result itself preserves the distinction, use "distinct" with proof:{file,line} identifying how. Explain both cases. Do not flag an established default merely for its syntax.',
