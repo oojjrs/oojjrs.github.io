@@ -344,7 +344,7 @@ function Install-StyleReview {
     $missing = @()
     if (Test-Path -LiteralPath $release) {
         Assert-NoReparsePointsInTree $release
-        $required = @('review.cjs','guidance.cjs','file.cjs','knowledge.cjs','similar.cjs','precedents.cjs','implementations.cjs','example-index.cjs','syntax/examples.gz','syntax/bodies.gz','decisions.sqlite','catalog.sqlite','evidence.sqlite','$Trash/build/bin/Scan/release/Scan.dll')
+        $required = @('CodexWorkMemory.md','review.cjs','guidance.cjs','file.cjs','knowledge.cjs','similar.cjs','precedents.cjs','implementations.cjs','example-index.cjs','syntax/examples.gz','syntax/bodies.gz','decisions.sqlite','catalog.sqlite','evidence.sqlite','$Trash/build/bin/Scan/release/Scan.dll')
         $missing = @($required | Where-Object { -not [IO.File]::Exists((Join-Path $release "StyleReview/$_")) })
         if (-not $missing.Count) {
             Write-Verbose "StyleReview $revision already installed."
@@ -386,6 +386,7 @@ function Install-StyleReview {
         & $node --no-warnings (Join-Path $source 'archive.cjs') restore (Join-Path $source 'db-parts') $runtime | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'StyleReview database restore failed.' }
         Get-ChildItem -LiteralPath $source -Filter '*.cjs' -File | Copy-Item -Destination $runtime
+        Copy-Item -LiteralPath (Join-Path $source 'CodexWorkMemory.md') -Destination $runtime
         Copy-Item -LiteralPath (Join-Path $source 'syntax') -Destination $runtime -Recurse
         & $node (Join-Path $runtime 'scan.cjs') compile
         if ($LASTEXITCODE -ne 0) { throw 'StyleReview requires the .NET 10 SDK.' }
@@ -488,7 +489,8 @@ function Invoke-SkillRefresh {
         } else {
             $json = [IO.File]::ReadAllText($pinPath)
         }
-        Install-StyleReview -Revision ($json | ConvertFrom-Json).revision -ResolverBytes $resolver.Bytes
+        $revision = ($json | ConvertFrom-Json).revision
+        Install-StyleReview -Revision $revision -ResolverBytes $resolver.Bytes
     }
 
     foreach ($update in $pendingUpdates) {
@@ -524,6 +526,10 @@ function Invoke-SkillRefresh {
         $checked = @($previous + $requested | Sort-Object -Unique)
         if ($receipt) { [System.IO.File]::WriteAllLines($receipt, [string[]]$checked) }
         Write-Output "skills: $($requested -join ',') checked; $($pendingUpdates.Count) files updated"
+        if ('oojjrs-guidelines' -cin $requested) {
+            $memoryPath = Join-Path $Destination ".oojjrs-style-review/$revision/StyleReview/CodexWorkMemory.md"
+            Write-Output "StyleReview project memory: $memoryPath"
+        }
         return
     }
 
