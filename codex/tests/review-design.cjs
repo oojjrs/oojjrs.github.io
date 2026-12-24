@@ -190,6 +190,21 @@ test('guard decisions start with actual boundaries and stay mandatory without ex
     assert.deepEqual(design.focus(['Assets/Plugins/Vendor.cs'],[],guide).compare,{})
 })
 
+test('preflight and review separate actual subjects and Keeper operations even without a secret class',()=>{
+    const guide={scope:'code/csharp',rules:[{topic:'entity.existence'},{topic:'keyword.Keeper'}],passages:[]}
+    const files=['Server/TurnKeeper.cs']
+    const plan=design.focus(files,[],guide)
+    assert.ok(plan.compare.entityExistence&&plan.compare.keeperRole)
+    const trace={primitiveSlots:[{File:files[0],Name:'actor'},{File:'Assets/Plugins/Client.cs',Name:'id'}],
+        keeperOperations:[{File:files[0],Name:'Play'}]}
+    const required=design.obligations(plan,{evidence:trace})
+    assert.equal(required['contract#primitive#0'].Name,'actor')
+    assert.equal(required['contract#primitive#1'],undefined)
+    assert.equal(required['contract#keeper#0'].Name,'Play')
+    const library=design.focus(files,[],{...guide,scope:'code/library'})
+    assert.deepEqual(design.obligations(library,trace),{})
+})
+
 test('server private data and a requested choice have independent contracts outside Mines',()=>{
     const guide={scope:'code/csharp',rules:[{topic:'naming.structure'}],passages:[{id:'pattern.29'}]}
     const files=['Server/AnswerSecret.cs']

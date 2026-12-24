@@ -63,6 +63,14 @@ function includeContracts(files,studies,guide,topics,units,compare,context){
         compare.layerDirection='사용자 쪽 하위에서 코어 쪽 상위로 요청하는 경로와, 상태 소유자가 결과를 발행하고 하위가 구독해 반영하는 경로를 각각 확인한다. 상위가 하위 구현을 알고 표현을 지시하는지 본다. 구독 콜백 실행이나 같은 책임 안의 함수 공유·분리 자체는 위반이 아니다.'
     }
     if(library)return
+    if(guide.rules.some(r=>r.topic==='entity.existence')){
+        for(const topic of ['entity.existence','design.precondition','parameter.contract'])topics.add(topic)
+        compare.entityExistence='각 영역에서 실제로 존재해야 하는 대상을 먼저 정한다. 인자·필드·후보·이력에 임의의 기본형을 넣어도 동작한다면 실체가 빠졌는지 확인한다. 비교에 키만 쓰더라도 대상 자체가 전제이면 해당 엔터티를 받고 보관한다. 다른 영역의 동명 타입이나 외부를 감싼 구조만으로는 실체가 연결되지 않는다. 값 자체가 목적이거나 조회·전송 경계에서 키만 쓰는 경우와 구별한다.'
+    }
+    if(guide.rules.some(r=>r.topic==='keyword.Keeper')){
+        for(const topic of ['keyword.Keeper','encapsulation.owner','design.responsibility'])topics.add(topic)
+        compare.keeperRole='업무를 시작하고 조건과 순서를 정하는 주체를 보관 주체와 구분한다. Keeper는 엔터티를 등록·조회·갱신·제거하고 변경을 알린다. Keeper가 업무 입력을 정하거나 다른 객체에 결정을 지시하면 계산을 넘겨도 업무 진행에 관여한다. 업무 담당자가 필요한 상태를 읽어 결정을 진행하고 결과를 Keeper에 반영하게 한다.'
+    }
     const names=paths.map(f=>f.split('/').at(-1).slice(0,-3))
     if(guide.passages.some(p=>p.id==='pattern.29')){
         topics.add('data.origin')
@@ -180,6 +188,12 @@ function obligations(plan,trace){
     for(const [i,clause] of (plan.requirements||[]).entries())
         items['contract#requirement#'+i]={clause}
     const facts=trace?.evidence||trace
+    for(const [check,field,kind] of [['entityExistence','primitiveSlots','primitive'],['keeperRole','keeperOperations','keeper']]){
+        if(!plan.compare[check])continue
+        for(const [i,item] of (facts?.[field]||[]).entries()){
+            if(!/(^|\/)(?:Packages|Library|Plugins)\//i.test(item.File))items['contract#'+kind+'#'+i]=item
+        }
+    }
     if(plan.compare.secret){
         for(const [i,model] of (facts?.secretModels||[]).entries()){
             if(/(^|\/)(?:Packages|Library|Plugins)\//i.test(model.File))continue

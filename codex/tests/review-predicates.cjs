@@ -28,6 +28,26 @@ function noCache(root,result){
     assert.equal(fs.existsSync(path.join(root,'trace-cache.sqlite')),false)
 }
 
+test('primitive declarations and delegated Keeper calls retain source locations',t=>{
+    const {result}=scenario(t,`
+using Key = System.String;
+record Turn(Key Actor, int Count);
+class Round {
+    public Turn Pick(string previous) => new Turn(previous, 1);
+}
+class TurnKeeper {
+    private int? _index;
+    public bool IsEmpty => _index == null;
+    public Turn Play(Round round) => round.Pick("X");
+    public void Clear() { _index = null; }
+}
+`)
+    const {primitiveSlots,keeperOperations}=result.evidence
+    assert.deepEqual(primitiveSlots.map(s=>[s.Name,s.Line]),[['Actor',3],['Count',3],['previous',5],['_index',8],['IsEmpty',9]])
+    assert.deepEqual(keeperOperations.map(k=>k.Name),['IsEmpty','Play','Clear'])
+    assert.deepEqual(keeperOperations[1].Calls,[{Line:10,Name:'Pick',Type:'Round',File:'Entry.cs',Start:5,End:5}])
+})
+
 test('private entity candidates are type declarations and direct writes are separate from calculation',t=>{
     const {result}=scenario(t,`
 class AnswerSecret { public int Number { get; set; } }

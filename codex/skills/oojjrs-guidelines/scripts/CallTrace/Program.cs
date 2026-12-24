@@ -382,6 +382,8 @@ public sealed partial class Program
         var guards = new List<Guard>();
         var declarations = new List<NamedDeclaration>();
         var writes = new List<ParameterWrite>();
+        var primitiveSlots = new List<PrimitiveSlot>();
+        var keeperOperations = new List<KeeperOperation>();
         var presentation = new List<Presentation>();
         var storage = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         var names = new Dictionary<string, List<SyntaxNode>>();
@@ -396,8 +398,15 @@ public sealed partial class Program
             {
                 if ((ranges != null) && IsChanged(node, ranges))
                 {
-                    if ((input.Preview == false) && (ChangedName(node, ranges) is { } entry))
-                        declarations.Add(entry);
+                    if (ChangedName(node, ranges) is { } entry)
+                    {
+                        if (input.Preview == false)
+                            declarations.Add(entry);
+                        if (node is ParameterSyntax or PropertyDeclarationSyntax or VariableDeclaratorSyntax && Primitive(node, entry, GetModel(tree)) is { } slot)
+                            primitiveSlots.Add(slot);
+                    }
+                    if (node is MemberDeclarationSyntax member && Keeper(member, GetModel(tree)) is { } operation)
+                        keeperOperations.Add(operation);
                     if (node is AssignmentExpressionSyntax assignment && ForwardedValue(assignment, GetModel(tree)) is { } write)
                         writes.Add(write);
                     if ((input.Preview == false) && (DefensiveCheck(node, ranges, GetModel) is { } guard))
@@ -439,11 +448,11 @@ public sealed partial class Program
         var responsibilities = Responsibilities(input, sources, types, names, GetModel);
         var prefabFacts = PrefabFacts(input, sources, GetModel);
         if (input.Preview)
-            return new { responsibilities, prefabFacts, secretModels, writes };
+            return new { responsibilities, prefabFacts, secretModels, writes, primitiveSlots, keeperOperations };
 
         var consumers = TraceConsumers(storage, names, GetModel);
         if (input.SourceOnly)
-            return new { conversions, guards, declarations, presentation, secretModels, writes, prefabFacts, collections, consumers, responsibilities };
+            return new { conversions, guards, declarations, presentation, secretModels, writes, primitiveSlots, keeperOperations, prefabFacts, collections, consumers, responsibilities };
 
         var subscriptions = new Subscriptions(this, names, GetModel, pendingMethods);
         foreach (var changed in pendingMethods.ToArray())
@@ -719,6 +728,6 @@ public sealed partial class Program
             if (tree.GetRoot().ContainsDirectives)
                 CheckInactive(tree, otherTrees[tree.FilePath], input);
         }
-        return new { conversions, guards, declarations, presentation, secretModels, writes, prefabFacts, collections, consumers, responsibilities, calls, boundaries, subscriptions = subscriptions.Links, boundCallbacks = callbackTrace.HasBoundCallback, targets = _targets, methods = _methods, edges = _edges, entries = _entries, gaps = _gaps };
+        return new { conversions, guards, declarations, presentation, secretModels, writes, primitiveSlots, keeperOperations, prefabFacts, collections, consumers, responsibilities, calls, boundaries, subscriptions = subscriptions.Links, boundCallbacks = callbackTrace.HasBoundCallback, targets = _targets, methods = _methods, edges = _edges, entries = _entries, gaps = _gaps };
     }
 }

@@ -36,6 +36,26 @@ function located(data,proof){
     return Number.isInteger(proof.line)&&proof.line>0&&change?.ranges.some(([first,last])=>first<=proof.line&&proof.line<=last)
 }
 
+function primitiveResult(data,answer){
+    if(answer.basis==='substitute')return 'finding'
+    if(answer.result!=='false_positive'||!located(data,answer.proof))return 'unresolved'
+    if(answer.basis==='resolved')return answer.requiresEntity===true?'false_positive':'unresolved'
+    if(answer.basis==='scalar'||answer.basis==='boundary')return answer.requiresEntity===false?'false_positive':'unresolved'
+    return 'unresolved'
+}
+
+function keeperResult(data,item,answer,resolutions){
+    if(answer.basis==='workflow')return 'finding'
+    if(answer.result!=='false_positive'||!located(data,answer.proof))return 'unresolved'
+    if(!['storage','notification','unrelated'].includes(answer.basis))return 'unresolved'
+    for(const [key,decision] of Object.entries(resolutions)){
+        if(!key.startsWith('contract#decision#')||!['computed','selected'].includes(decision?.basis))continue
+        const proof=decision.proof
+        if(proof&&item.Calls.some(call=>call.File===proof.file&&call.Start<=proof.line&&proof.line<=call.End))return 'unresolved'
+    }
+    return 'false_positive'
+}
+
 function secretResult(data,item,answer){
     if(answer.basis==='omitted'||answer.result==='finding')return 'finding'
     if(answer.result!=='false_positive')return 'unresolved'
@@ -124,8 +144,10 @@ function guardResult(data,item,answer){
     return 'false_positive'
 }
 
-function classify(data,key,item,answer){
+function classify(data,key,item,answer,resolutions){
     if(typeof answer.reason!=='string'||!answer.reason.trim())return 'unresolved'
+    if(key.startsWith('contract#primitive#'))return primitiveResult(data,answer)
+    if(key.startsWith('contract#keeper#'))return keeperResult(data,item,answer,resolutions)
     if(key.startsWith('contract#secret#'))return secretResult(data,item,answer)
     if(key.startsWith('contract#decision#'))return decisionResult(data,answer)
     if(key.startsWith('contract#requirement#'))return requirementResult(data,item,answer)
@@ -152,6 +174,10 @@ function classify(data,key,item,answer){
 }
 
 function comment(key,item,reason,answer){
+    if(key.startsWith('contract#primitive#'))
+        return '- [P2] '+item.Owner+'.'+item.Name+'에 필요한 엔터티를 연결하세요 — '+item.File+':'+item.Line+'\n  '+reason
+    if(key.startsWith('contract#keeper#'))
+        return '- [P2] '+item.Owner+'.'+item.Name+'에서 업무 진행을 분리하세요 — '+item.File+':'+item.Line+'\n  '+reason
     if(key.startsWith('contract#secret#'))
         return '- [P2] '+item.Entity+'의 비공개 원본과 소유·보관 구조를 확인하세요 — '+item.File+':'+item.Line+'\n  '+reason
     if(key.startsWith('contract#decision#')){
@@ -188,13 +214,15 @@ function comment(key,item,reason,answer){
 function enforce(data,resolutions,findings,deferred){
     prefabs.enforce(data,resolutions,findings,deferred,cited)
     for(const [key,item] of Object.entries(data.required)){
-        if(!/^contract#(parse|screen|guard|fallback|names|requirement|secret|decision)#/.test(key))continue
+        if(!/^contract#(parse|screen|guard|fallback|names|requirement|secret|decision|primitive|keeper)#/.test(key))continue
         const answer=resolutions[key]||{}
-        const result=classify(data,key,item,answer)
+        const result=classify(data,key,item,answer,resolutions)
         const reason=typeof answer.reason==='string'&&answer.reason.trim()||'근거 누락'
         resolutions[key]={...answer,result,reason}
         if(result==='unresolved'){
-            if(key.startsWith('contract#secret#'))deferred.add(key+' '+item.Name+'의 소유 엔터티·보관·접근 경로 확인 필요')
+            if(key.startsWith('contract#primitive#'))deferred.add(key+' '+item.Owner+'.'+item.Name+' 실체가 필요한 대상인지 값 자체인지 확인 필요')
+            else if(key.startsWith('contract#keeper#'))deferred.add(key+' '+item.Owner+'.'+item.Name+' 업무 진행과 보관의 책임 확인 필요')
+            else if(key.startsWith('contract#secret#'))deferred.add(key+' '+item.Name+'의 소유 엔터티·보관·접근 경로 확인 필요')
             else if(key.startsWith('contract#decision#'))deferred.add(key+' 결과 저장과 별개로 어떤 입력에서 값을 정하는지 확인 필요 — '+item.clause)
             else if(key.startsWith('contract#requirement#'))deferred.add(key+' 요구한 대상·동작과 실제 구현의 연결 확인 필요 — '+item.clause)
             else if(key.startsWith('contract#names#'))deferred.add(key+' '+item.File+' '+item.Owner+' 이름의 토큰별 근거 확인 필요')
@@ -212,6 +240,9 @@ function enforce(data,resolutions,findings,deferred){
 
 const instructions=[
     prefabs.instructions,
+    'For EVERY contract#primitive# identify what this slot denotes in its own domain. Include requiresEntity (boolean), basis and a Korean reason. Work from the required subjects, through candidates, storage, history, comparisons and arguments. If an actual subject must exist, could an arbitrary primitive with no such subject fill the slot? A promise of valid inputs, an outer object, equality by key, same-task callers or a similarly named type in a different domain cannot establish that link. No runtime failure is needed for a style finding.',
+    'If the primitive stands in for a required entity, use requiresEntity true, basis "substitute", result finding. Identify the missing entity link and the path to the use. Group the same defect into ONE native finding with all relevant [contract#primitive#N] markers. For false_positive give proof:{file,line} at the actual use. Use "scalar" for a value that is itself the fact, attribute, setting or projection, "boundary" for lookup by key or wire representation (both false), "resolved" with true for a proven link to the real entity before use. Do not demand wrappers for independent scalars. Unknown evidence requires unresolved.',
+    'For EVERY contract#keeper# inspect the body and Calls including callee implementations. Independently of secret structure and correct calculations, identify who initiates the business action, chooses policy inputs, controls sequence and calls the decision maker. Compare with contract#decision# proof. A Keeper driving any of these steps, even via delegation, requires basis "workflow", result finding and its own native [contract#keeper#N] finding with concrete lines and where responsibility belongs. Keep separate from primitive findings. For false_positive supply proof:{file,line} and basis "storage" for bookkeeping, CRUD or lookup, "notification" for change publication or "unrelated" for an unrelated role with evidence. Explain each call in Korean. Missing evidence requires unresolved.',
     'For every requested decision, trace back from the write to where the responsible party first produces the value. Check ALL requirement clauses, including ones without an extracted decision. Resolve each contract#decision# independently. A requirement to decide, determine, choose or compute is distinct from accepting or storing an already decided argument. Replacing a property, counting instances, packaging fields, constructors, comparisons, notification and the namespace of a setter do not determine the inputs. Inspect contract#intent#decision.writes and real callers. An absent choice policy never converts a decision request into storage. A missing implementation is actionable even when a policy must be clarified. Do not invent that policy or insist the setter itself decide.',
     'For contract#decision# include basis "computed", "selected" or "lookup" with inputs (specific inputs and rule in Korean) and proof:{file,line} at the computation, authoritative selection or lookup. Follow upstream producers outside the diff when present. A direct parameter write is never proof. If the only path accepts a finished value use basis "storage", if the producer is absent use "omitted", result finding, proof at the nearest changed site and a separate native finding with [contract#decision#N]. Mark the missing action in the corresponding requirement too. Use "unrelated" only for a false verb match or an explicitly supplied choice, quoting the exact requirement in requirement. Use "unknown" and unresolved for inaccessible evidence.',
     'For EVERY contract#secret# use pattern.29 for first-party server-private source data across projects. Resolve XSecret → X.Secret → XKeeper managing X → Hub.Keeper.X. Check the actual types, access, update, lifecycle and limited disclosure. Entities, Keepers and Access are source candidates, not proof by name. A parent property named X with type XSecret is NOT an X entity. A wrapper or setter cannot replace a Keeper. Check the existing project even for a singleton. No unrelated framework, persistence, sharing or special ID scheme is required.',

@@ -151,6 +151,31 @@ test('merging a missing value requires a specification or a pre-task contract',(
     assert.equal(run({basis:'distinct',proof}),'pass')
 })
 
+test('primitive role and workflow responsibility are independent of a correct calculation',()=>{
+    const file='Turn.cs'
+    const slot='contract#primitive#0',keeper='contract#keeper#0',decision='contract#decision#0'
+    const packet={origins:{files:[{file,ranges:[[1,9]]}]},required:{
+        [slot]:{File:file,Line:1,Owner:'Turn',Name:'Actor'},
+        [keeper]:{File:file,Line:3,Owner:'TurnKeeper',Name:'Play',Calls:[{File:file,Start:6,End:9}]},
+        [decision]:{clause:'다음 순서를 정한다.'}
+    }}
+    const run=(basis,requiresEntity,role,line)=>decide(packet,{
+        [slot]:{basis,requiresEntity,result:'false_positive',proof:{file,line:1},reason:'대상 확인'},
+        [keeper]:{basis:role,result:'false_positive',proof:{file,line:4},reason:'호출 확인'},
+        [decision]:{basis:'selected',inputs:'순서',proof:{file,line},result:'false_positive',reason:'계산 확인'}
+    },'pass','')
+    const found=run('substitute',true,'workflow',8)
+    assert.equal(found.decision,'changes')
+    assert.equal(found.findings.length,2)
+    assert.match(found.findings[0],/Turn.Actor/)
+    assert.match(found.findings[1],/TurnKeeper.Play/)
+    assert.equal(run('scalar',true,'storage',2).decision,'blocked')
+    assert.equal(run('resolved',true,'storage',8).decision,'blocked')
+    assert.equal(run('boundary',false,'storage',2).decision,'pass')
+    assert.equal(run('scalar',false,'notification',2).decision,'pass')
+    assert.equal(run('resolved',true,'storage',2).decision,'pass')
+})
+
 test('a parameter write cannot stand in for a decision computed in the caller',()=>{
     const key='contract#decision#0'
     const file='Map.cs'

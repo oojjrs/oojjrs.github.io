@@ -18,6 +18,58 @@ public sealed partial class Program
 
     private sealed record ParameterWrite(string File, int Line, string Owner, string Target, string Input, string? Type);
 
+    private sealed record PrimitiveSlot(string File, int Line, string Owner, string Name, string Type);
+
+    private sealed record KeeperCall(int Line, string Name, string? Type, string? File, int? Start, int? End);
+
+    private sealed record KeeperOperation(string File, int Line, string Owner, string Name, KeeperCall[] Calls);
+
+    private static PrimitiveSlot? Primitive(SyntaxNode node, NamedDeclaration name, SemanticModel model)
+    {
+        var syntax = node switch
+        {
+            ParameterSyntax parameter => parameter.Type,
+            PropertyDeclarationSyntax property => property.Type,
+            VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax { Parent: FieldDeclarationSyntax } field } => field.Type,
+            _ => null
+        };
+        if (syntax == null)
+            return null;
+
+        var type = model.GetTypeInfo(syntax).Type;
+        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
+            type = nullable.TypeArguments[0];
+        if (type?.SpecialType is not (>= SpecialType.System_Boolean and <= SpecialType.System_String))
+            return null;
+
+        return new(name.File, name.Line, name.Owner, name.Name, syntax.ToString());
+    }
+
+    private static KeeperOperation? Keeper(MemberDeclarationSyntax member, SemanticModel model)
+    {
+        if (member.Parent is not TypeDeclarationSyntax owner || !owner.Identifier.ValueText.EndsWith("Keeper", StringComparison.Ordinal))
+            return null;
+        var name = member switch
+        {
+            MethodDeclarationSyntax method => method.Identifier.ValueText,
+            ConstructorDeclarationSyntax constructor => constructor.Identifier.ValueText,
+            PropertyDeclarationSyntax property when property.ExpressionBody != null || property.AccessorList?.Accessors.Any(a => a.Body != null || a.ExpressionBody != null) == true => property.Identifier.ValueText,
+            _ => null
+        };
+        if (name == null)
+            return null;
+
+        KeeperCall Target(InvocationExpressionSyntax call)
+        {
+            var method = model.GetSymbolInfo(call).Symbol as IMethodSymbol;
+            var declaration = method?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
+            var lines = declaration?.GetLocation().GetLineSpan();
+            return new(GetLine(call), method?.Name ?? call.Expression.ToString(), method?.ContainingType.Name, declaration?.SyntaxTree.FilePath, lines?.StartLinePosition.Line + 1, lines?.EndLinePosition.Line + 1);
+        }
+
+        return new(member.SyntaxTree.FilePath, GetLine(member), owner.Identifier.ValueText, name, member.DescendantNodes().OfType<InvocationExpressionSyntax>().Select(Target).ToArray());
+    }
+
     private static IEnumerable<SecretModel> SecretModels(Input input, List<TypeDeclarationSyntax> types, Dictionary<string, List<SyntaxNode>> names)
     {
         foreach (var secret in types.Where(t => t.Identifier.ValueText.EndsWith("Secret", StringComparison.Ordinal) && t.Identifier.ValueText.Length > 6))
