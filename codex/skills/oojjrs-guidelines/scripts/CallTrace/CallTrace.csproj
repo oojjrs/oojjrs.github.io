@@ -10,6 +10,7 @@
     <Compile Include="Program.cs" />
     <Compile Include="Consumers.cs" />
     <Compile Include="Responsibilities.cs" />
+    <Compile Include="UiInputs.cs" />
     <Compile Include="Dispatch.cs" />
     <Compile Include="ReviewFacts.cs" />
     <Compile Include="Subscriptions.cs" />

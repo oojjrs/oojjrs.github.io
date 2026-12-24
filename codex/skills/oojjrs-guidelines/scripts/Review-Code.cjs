@@ -4,6 +4,7 @@ const traceCalls=require('./Trace-Calls.cjs')
 const {origins}=require('./Review-Origins.cjs')
 const design=require('./Review-Design.cjs')
 const precedent=require('./Review-Basis.cjs')
+const uiInputs=require('./Review-Inputs.cjs')
 const evidence=require('./Review-Evidence.cjs')
 const lookup=require('./Review-Lookup.cjs')
 const sourcePolicy=require('./Review-Sources.cjs').options(process.platform)
@@ -352,6 +353,7 @@ function execute(start){
             ensure(currentHash(file)===currentHash(path.join(dir,'base',file)),file+' 변경 후에 근거를 소급 등록할 수 없습니다. 기존 변경을 보존하고 oojjrs에게 확인하세요.')
         const inputs=JSON.parse(fs.readFileSync(0,'utf8').replace(/^\uFEFF/,''))
         const {accepted,questions}=precedent.resolve(precedent.catalog(home),pending,inputs,job.questions,job.keywordFiles,job.newFiles)
+        uiInputs.inspect(job,accepted,questions,requests=>traceCalls.plan(cache,root,dir,job.files,job.project?.root,requests))
         job.questions=questions
         job.basis={...job.basis,...accepted}
         if(!precedent.pending(job).length)job.status='editing'

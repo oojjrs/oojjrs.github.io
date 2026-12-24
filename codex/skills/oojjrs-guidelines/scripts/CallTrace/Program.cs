@@ -19,7 +19,7 @@ public sealed partial class Program
         public string[][]? ConditionalSymbols { get; init; }
     }
 
-    private sealed record Input(string[] Files, Dictionary<string, int[][]> Targets, Unit[]? Units, bool HasImplicitUsings, bool SourceOnly, bool Preview, string[]? PrefabFiles);
+    private sealed record Input(string[] Files, Dictionary<string, int[][]> Targets, Unit[]? Units, bool HasImplicitUsings, bool SourceOnly, bool Preview, string[]? PrefabFiles, UiInput[]? UiInputs);
 
     private sealed record Method(string Name, string File, int Line, string Body, string Assembly)
     {
@@ -376,6 +376,9 @@ public sealed partial class Program
                 models[tree] = model = owners[tree].GetSemanticModel(tree);
             return model;
         }
+
+        if (input.Preview && input.UiInputs != null)
+            return InspectUiInputs(input, sources, GetModel);
 
         var collections = new HashSet<CollectionChange>();
         var conversions = new List<Conversion>();

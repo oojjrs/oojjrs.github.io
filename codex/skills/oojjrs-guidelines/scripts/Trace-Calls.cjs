@@ -12,7 +12,7 @@ const project=path.join(tool,'CallTrace.csproj')
 const {resolveUnity}=require('./Unity-Trace.cjs')
 const sources=require('./Review-Sources.cjs')
 const prefabs=require('./Trace-Prefabs.cjs')
-const version=digest([__filename,require.resolve('./Trace-Prefabs.cjs'),require.resolve('./Prefab-Yaml.cjs'),path.join(tool,'PrefabFacts.cs'),require.resolve('./Review-Code.cjs'),require.resolve('./Review-Origins.cjs'),require.resolve('./Review-Design.cjs'),require.resolve('./Review-Evidence.cjs'),require.resolve('./Review-Sources.cjs'),require.resolve('./Review-Lookup.cjs'),require.resolve('./Unity-Trace.cjs'),source,path.join(tool,'Dispatch.cs'),path.join(tool,'ReviewFacts.cs'),path.join(tool,'Conversions.cs'),path.join(tool,'Presentation.cs'),path.join(tool,'Subscriptions.cs'),path.join(tool,'Consumers.cs'),path.join(tool,'Responsibilities.cs'),project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
+const version=digest([__filename,require.resolve('./Trace-Prefabs.cjs'),require.resolve('./Prefab-Yaml.cjs'),path.join(tool,'PrefabFacts.cs'),require.resolve('./Review-Code.cjs'),require.resolve('./Review-Origins.cjs'),require.resolve('./Review-Design.cjs'),require.resolve('./Review-Evidence.cjs'),require.resolve('./Review-Sources.cjs'),require.resolve('./Review-Lookup.cjs'),require.resolve('./Unity-Trace.cjs'),source,path.join(tool,'UiInputs.cs'),require.resolve('./Review-Inputs.cjs'),path.join(tool,'Dispatch.cs'),path.join(tool,'ReviewFacts.cs'),path.join(tool,'Conversions.cs'),path.join(tool,'Presentation.cs'),path.join(tool,'Subscriptions.cs'),path.join(tool,'Consumers.cs'),path.join(tool,'Responsibilities.cs'),project].map(p=>fs.readFileSync(p,'utf8')).join('\n'))
 
 function inventory(root,changed,cache,projectRoot){
     const temporary=path.resolve(root,'$Trash')
@@ -271,7 +271,7 @@ function database(home){
     db.exec('pragma busy_timeout=5000;create table if not exists approved(key text primary key, record text not null)')
     return db
 }
-function analyze(home,snapshot,targets,Preview,inspectUncalled){
+function analyze(home,snapshot,targets,Preview,inspectUncalled,UiInputs){
     const builds=path.join(home,'$Trash','tracer')
     fs.mkdirSync(builds,{recursive:true})
     const output=fs.mkdtempSync(path.join(builds,'build-'))
@@ -280,8 +280,12 @@ function analyze(home,snapshot,targets,Preview,inspectUncalled){
         execFileSync('dotnet',['build',project,'-c','Release','--disable-build-servers','--artifacts-path',output,'--nologo','-p:NuGetAudit=false','-p:ImportDirectoryBuildProps=false','-p:ImportDirectoryBuildTargets=false'],{...options,env,cwd:tool})
         const SourceOnly=!!snapshot.unity?.context.sourceOnly
         const Files=SourceOnly?snapshot.unity.units.flatMap(unit=>unit.Files):[...snapshot.files.keys()].filter(f=>/\.cs$/i.test(f))
-        const input=JSON.stringify({Files,Targets:targets,PrefabFiles:snapshot.prefabIndex?.files,Units:SourceOnly?null:snapshot.unity?.units,HasImplicitUsings:snapshot.implicitUsings,SourceOnly,Preview})
+        const input=JSON.stringify({Files,Targets:targets,PrefabFiles:snapshot.prefabIndex?.files,Units:SourceOnly?null:snapshot.unity?.units,HasImplicitUsings:snapshot.implicitUsings,SourceOnly,Preview,UiInputs})
         const variants=JSON.parse(execFileSync('dotnet',[path.join(output,'bin','CallTrace','release','CallTrace.dll')],{...options,env,cwd:snapshot.root,input}))
+        if(UiInputs)return variants.normal.map((proof,i)=>{
+            if(!variants.unity||proof.Status!=='verified'||variants.unity[i]?.Status==='verified')return proof
+            return {...proof,Status:'ambiguous',editor:variants.unity[i]}
+        })
         const responsibilities=variants.normal.responsibilities
         if(variants.unity&&JSON.stringify(variants.unity.responsibilities)!==JSON.stringify(responsibilities))
             for(const fact of variants.unity.responsibilities)
@@ -331,12 +335,12 @@ function analyze(home,snapshot,targets,Preview,inspectUncalled){
         return graph
     }finally{fs.rmSync(output,{recursive:true,force:true})}
 }
-function plan(home,root,dir,files,projectRoot){
+function plan(home,root,dir,files,projectRoot,inputs){
     const changed=files.filter(f=>/\.cs$/i.test(f)).map(f=>path.resolve(root,f))
     if(!changed.length)return {responsibilities:[]}
     const snapshot=inventory(root,changed,path.join(dir,'locked'),projectRoot)
     const targets=Object.fromEntries(changed.map(f=>[path.relative(snapshot.root,f).replaceAll('\\','/'),[[1,2147483647]]]))
-    return analyze(home,snapshot,targets,true)
+    return analyze(home,snapshot,targets,true,undefined,inputs)
 }
 function preview(...args){
     return plan(...args).responsibilities

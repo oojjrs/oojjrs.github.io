@@ -83,6 +83,8 @@ function includeContracts(files,studies,guide,topics,units,compare,context){
         compare.layerDirection='사용자 쪽 하위에서 코어 쪽 상위로 요청하는 경로와, 상태 소유자가 결과를 발행하고 하위가 구독해 반영하는 경로를 각각 확인한다. 상위가 하위 구현을 알고 표현을 지시하는지 본다. 구독 콜백 실행이나 같은 책임 안의 함수 공유·분리 자체는 위반이 아니다.'
     }
     if(library)return
+    if(/(?:^|[\/,])ui(?:[\/,]|$)/i.test(guide.scope)||paths.some(f=>/(?:\/Ui\/|(?:Button|Toggle|InputField|Slider)\.cs$)/i.test(f)))
+        compare.uiInput='화면을 작성하기 전 입력마다 시스템에 넘기는 대상과 그 뒤 필요한 판단을 정한다. 변경·취소를 가르는 분기, 대화상자를 열고 동의 뒤 현재 상태를 다시 확인하는 책임까지 실제 시스템 함수 본문에서 추적한다. 과거 UI의 분기나 단순 저장·요청 함수는 판단 근거가 아니다. 함수가 없거나 불확실하면 oojjrs에게 먼저 묻고 중단한다. UI 헬퍼나 콜백 안에서 판단을 보충하지 않는다.'
     if(guide.rules.some(r=>r.topic==='keyword.reverse')){
         topics.add('keyword.reverse')
         topics.add('keyword.unique')
