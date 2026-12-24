@@ -1,5 +1,6 @@
 'use strict'
 const prefabs=require('./Trace-Prefabs.cjs')
+const precedent=require('./Review-Basis.cjs')
 
 function checks(trace){
     const graph=trace?.evidence||trace
@@ -34,6 +35,34 @@ function located(data,proof){
     if(cited(data,proof))return true
     const change=data.origins?.files?.find(f=>f.file===proof.file)
     return Number.isInteger(proof.line)&&proof.line>0&&change?.ranges.some(([first,last])=>first<=proof.line&&proof.line<=last)
+}
+
+function precedentResult(data,item,answer){
+    if(!located(data,answer.proof)||answer.proof.file!==item.file)return 'unresolved'
+    if(answer.basis==='novel'||answer.basis==='drift')return 'finding'
+    if(answer.result!=='false_positive')return 'unresolved'
+    if(item.approval)return answer.basis==='approved'&&answer.source===item.approval.source?'false_positive':'unresolved'
+    if(answer.basis!=='matched'||!Array.isArray(answer.references))return 'unresolved'
+    if(answer.references.length!==item.refs.length||!item.refs.every((r,i)=>answer.references.includes(i)))return 'unresolved'
+    if(item.roles?.length){
+        if(!Array.isArray(answer.roles)||answer.roles.length!==item.roles.length)return 'unresolved'
+        for(const [i,role] of item.roles.entries()){
+            const actual=answer.roles[i]
+            if(!located(data,actual)||actual.file!==item.file||actual.keyword!==role.keyword||typeof actual.why!=='string'||!actual.why.trim())return 'unresolved'
+        }
+    }
+    const operations=(data.trace?.evidence||data.trace)?.keeperOperations||[]
+    const calls=operations.filter(op=>op.File===item.file).flatMap(op=>op.Calls)
+    const storage=calls.filter(c=>c.Type&&/^(?:AddOrUpdate|TryGetValue|TryAdd|ContainsKey)$/.test(c.Name))
+    if(storage.some(c=>!precedent.present(item.refs,c.Type)))return 'unresolved'
+    if(storage.length){
+        for(const part of ['remove','clear']){
+            const proof=answer[part]
+            if(!located(data,proof)||typeof proof.why!=='string'||!proof.why.trim())return 'unresolved'
+            if(proof.file===item.file&&storage.some(c=>c.Line===proof.line))return 'unresolved'
+        }
+    }
+    return 'false_positive'
 }
 
 function primitiveResult(data,answer){
@@ -184,6 +213,7 @@ function guardResult(data,item,answer){
 function classify(data,key,item,answer,resolutions){
     if(typeof answer.reason!=='string'||!answer.reason.trim())return 'unresolved'
     if(/^contract#required(Origin|Keeper)#/.test(key))return requiredState(data,key,answer,resolutions)
+    if(key.startsWith('contract#precedent#'))return precedentResult(data,item,answer)
     if(key.startsWith('contract#primitive#'))return primitiveResult(data,answer)
     if(key.startsWith('contract#keeper#'))return keeperResult(data,item,answer,resolutions)
     if(key.startsWith('contract#secret#'))return secretResult(data,item,answer)
@@ -212,6 +242,8 @@ function classify(data,key,item,answer,resolutions){
 }
 
 function comment(key,item,reason,answer){
+    if(key.startsWith('contract#precedent#'))
+        return '- [P2] oojjrs의 구현 근거와 다른 구조를 확인하세요 — '+item.file+':'+answer.proof.line+'\n  '+reason
     if(/^contract#required(Origin|Keeper)#/.test(key)){
         const [name,site]=Object.entries(answer.subjects).find(([,s])=>s.basis==='omitted')
         const links=item.links.map(s=>s.replace('X',name)).join(' · ')
@@ -257,13 +289,14 @@ function comment(key,item,reason,answer){
 function enforce(data,resolutions,findings,deferred){
     prefabs.enforce(data,resolutions,findings,deferred,cited)
     for(const [key,item] of Object.entries(data.required)){
-        if(!/^contract#(parse|screen|guard|fallback|names|requirement|secret|decision|primitive|keeper|requiredOrigin|requiredKeeper)#/.test(key))continue
+        if(!/^contract#(parse|screen|guard|fallback|names|requirement|secret|decision|primitive|keeper|requiredOrigin|requiredKeeper|precedent)#/.test(key))continue
         const answer=resolutions[key]||{}
         const result=classify(data,key,item,answer,resolutions)
         const reason=typeof answer.reason==='string'&&answer.reason.trim()||'근거 누락'
         resolutions[key]={...answer,result,reason}
         if(result==='unresolved'){
-            if(/^contract#required(Origin|Keeper)#/.test(key))deferred.add(key+' 요구사항에 따른 '+item.links.join(' · ')+' 필요 여부와 구현 위치 확인 필요')
+            if(key.startsWith('contract#precedent#'))deferred.add(key+' '+item.file+' 기존 구조·수명 근거가 부족합니다. oojjrs에게 확인하세요.')
+            else if(/^contract#required(Origin|Keeper)#/.test(key))deferred.add(key+' 요구사항에 따른 '+item.links.join(' · ')+' 필요 여부와 구현 위치 확인 필요')
             else if(key.startsWith('contract#primitive#'))deferred.add(key+' '+item.Owner+'.'+item.Name+' 실체가 필요한 대상인지 값 자체인지 확인 필요')
             else if(key.startsWith('contract#keeper#'))deferred.add(key+' '+item.Owner+'.'+item.Name+' 업무 진행과 보관의 책임 확인 필요')
             else if(key.startsWith('contract#secret#'))deferred.add(key+' '+item.Name+'의 소유 엔터티·보관·접근 경로 확인 필요')
@@ -284,6 +317,9 @@ function enforce(data,resolutions,findings,deferred){
 
 const instructions=[
     prefabs.instructions,
+    'For EVERY contract#precedent# compare the actual changed design against the cited pre-edit oojjrs implementation excerpts or the exact scoped user decision. Give proof:{file,line} at the changed implementation and a Korean reason covering each applicable structural choice, actual owner, data structure, calls and cleanup. New domain names or changed content alone are not new patterns. For each roles entry compare the planned trigger, operation and outcome with actual callers, UI bindings, state owner and effect, and the cited refs[entry] and refs[effect]. Check the actual declaration, not just the file. One screen or a shared helper does not establish equal responsibility. Different calls can implement the same responsibility. Apply keyword.reverse to the business role and keyword.unique to collisions, not a shared suffix. Report drift when these roles or keywords disagree. Follow current rules over obsolete APIs in historical examples. Another role, an incidental syntax match, a passing functional test, or own code from this task cannot justify a structural departure.',
+    'If roles are present, a matched answer must include roles in the same order, each {keyword,file,line,why} citing the implementation in this file and explaining the actual responsibility and matching keyword. If equivalent give result false_positive, basis "matched" and references as the zero-based indexes of ALL compared refs. If explicitly authorized for that exact decision, use "approved" with source matching approval.source. If unsupported use "novel", if contradicting approved structure "drift", result finding with [contract#precedent#N], and identify what must be confirmed with oojjrs before proceeding. If genuinely unclear use unresolved. A generic or irrelevant approval is not authorization.',
+    'For a Keeper storing keyed state, check the actual storage mechanism against the cited first-party storage code. For matched include remove and clear each {file,line,why} proving individual end-of-life removal and whole-session reset or proven equivalent behavior at those boundaries. Key isolation and eventual GC alone demonstrate neither boundary. If missing, explicitly name each missing lifecycle operation and the unsupported mechanism in the native finding. Do not demand particular spellings or implement a policy without evidence.',
     'Start with focus.structure.steps BEFORE inspecting names. Infer necessary roles from the whole task. Correlate across clauses by subject, including pronouns, and distinguish decision, original data, ownership, retention across operations, lookup and publication. Tags and cue indexes are hints, never an exhaustive list or proof. In each contract#requirement# with roles also give roles keyed by every listed role, each {basis:"connected"|"omitted"|"unrelated"|"unknown",file,line,why}. Cite the actual implementation, or nearest changed line for a missing role. Use unrelated with explanation for a lexical mismatch only. A missing role is a finding. A role can be implemented by an existing type. Do not invent a type per verb.',
     'For contract#requiredOrigin# and contract#requiredKeeper# judge existence independently of files and suffixes. Apply design.requiredStructure and pattern.29 to server-exclusive authoritative domain state. A server-only value decided from inputs and retained as history for the next decision IS private original state even without a packet, disclosure rule, persistence request, separate owner in current code or explicit secrecy wording. A domain object doing the computation can still be improperly storing its results. A correct algorithm, holding the entity directly, or the absence of a Keeper driving business logic cannot clear these checks.',
     'Resolve BOTH keys with matching subjects keyed by domain type X (infer the intended base if missing). Each subject is {requirement:exact quote identifying this subject,basis,file,line,why} with the SAME quote in both keys and Korean reasoning. Handle each distinct state separately. Use the whole requirements, inspect existing project sources first. For requiredOrigin, modeled needs file,line at XSecret and link:{file,line} at X.Secret owning the original. For requiredKeeper, modeled needs file,line at XKeeper managing X and link:{file,line} at Hub.Keeper.X. Verify actual use, lifetime and registration. Look up unchanged code with read_source.',

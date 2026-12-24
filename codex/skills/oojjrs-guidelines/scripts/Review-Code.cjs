@@ -3,6 +3,7 @@ const fs=require('node:fs')
 const traceCalls=require('./Trace-Calls.cjs')
 const {origins}=require('./Review-Origins.cjs')
 const design=require('./Review-Design.cjs')
+const precedent=require('./Review-Basis.cjs')
 const evidence=require('./Review-Evidence.cjs')
 const lookup=require('./Review-Lookup.cjs')
 const sourcePolicy=require('./Review-Sources.cjs').options(process.platform)
@@ -15,7 +16,7 @@ const managed=path.resolve(__dirname,'../../.oojjrs-style-review',require('./Sty
 const home=process.env.STYLE_REVIEW_HOME||(fs.existsSync(managed)?managed:'H:/StyleReview')
 const ensure=(ok,msg)=>{if(!ok)throw Error(msg)}
 const text=x=>typeof x==='string'&&x.trim().length>0
-const usage='start ID SCOPE [--requirements "INTENT"] FILE... | add ID [--requirements "INTENT"] FILE... | review ID "REQUIREMENTS AND INTENT" | decide ID | show ID | feedback < JSON | publish'
+const usage='start ID SCOPE [--requirements "INTENT"] FILE... | add ID [--requirements "INTENT"] FILE... | find ID TERM | basis ID < JSON | review ID "REQUIREMENTS AND INTENT" | decide ID | show ID | feedback < JSON | publish'
 if(require.main!==module){
     module.exports={verdict}
     return
@@ -28,7 +29,7 @@ if(['feedback','publish'].includes(action)){
     process.exitCode=result.status??1
     return
 }
-ensure(['start','add','review','decide','show'].includes(action)&&/^[a-z0-9][a-z0-9_-]{0,79}$/i.test(id||''),usage)
+ensure(['start','add','find','basis','review','decide','show'].includes(action)&&/^[a-z0-9][a-z0-9_-]{0,79}$/i.test(id||''),usage)
 const dir=path.join(root,'$Trash','style-review',id)
 const cache=home===managed?path.dirname(dir):home
 const state=path.join(dir,'state.json')
@@ -64,7 +65,7 @@ function analogues(files,scope,analysis,project){
     return require(engine).lookup(root,files,analysis,scope,undefined,project.repo,!!analysis)
 }
 function blockers(job,data){
-    const required={...job.open,...traceCalls.required(data.trace),...design.checks(data.studies),...design.obligations(data.focus,data.trace),...evidence.checks(data.trace)}
+    const required={...job.open,...precedent.checks(job.basis),...traceCalls.required(data.trace),...design.checks(data.studies),...design.obligations(data.focus,data.trace),...evidence.checks(data.trace)}
     const trace=data.trace?.evidence||data.trace
     for(const [i,check] of (trace?.responsibilities||[]).entries())
         if(check.owners.length)required['contract#ownership#'+i]={file:check.file,owners:check.owners.map(o=>o.Type),index:i}
@@ -291,6 +292,7 @@ function main(){
     const start=action==='start'
     if(start||action==='review')ensure(fs.existsSync(path.join(home,'review.cjs')),'StyleReview is missing. Run the full skill installer with private repository access.')
     const index=start?1:0
+    if((start||action==='add')&&args.includes('--requirements'))ensure(args.indexOf('--requirements')===index,usage)
     if((start||action==='add')&&args[index]==='--requirements')
         ensure(args.length>=index+3&&text(args[index+1]),usage)
     if(start){
@@ -329,13 +331,35 @@ function execute(start){
         if(focus?.compare.decision&&writes?.length)focus.writes=writes
         if(prefabs)save(path.join(dir,'prefabs.json'),prefabs)
         save(path.join(dir,'responsibilities.json'),responsibilities)
-        save(state,{...job,project,status:'editing'})
-        console.error('Next: review '+id+(job.intent?'':' "REQUIREMENTS AND INTENT"')+' (automatically runs Codex and decide)')
+        job.targets=precedent.files(home,root,project,job.files)
+        job.keywordFiles=focus?.compare.roleKeyword?job.targets.filter(file=>/\.cs$/i.test(file)&&!/(^|\/)Packages\//i.test(file)):[]
+        job.newFiles=job.keywordFiles.filter(file=>!fs.existsSync(path.join(dir,'base',file)))
+        const status=precedent.pending(job).length?'needs_basis':'editing'
+        save(state,{...job,project,status})
+        console.error(status==='needs_basis'?'작성 전 근거 확인 필요. find와 basis로 확인하고 근거가 없으면 oojjrs에게 먼저 물어보세요.':'Next: review '+id+(job.intent?'':' "REQUIREMENTS AND INTENT"')+' (automatically runs Codex and decide)')
         save(path.join(dir,'examples.json'),examples)
         if(focus)save(path.join(dir,'focus.json'),focus)
-        return {status:'editing',project,focus,responsibilities,prefabs,beforeEditing:(prefabs?'prefabs.bindings의 저장 필드명과 참조를 보존하고 routes의 기존 콜백과 갱신 경로를 먼저 확인한다. 같은 입력을 이미 처리하는 컴포넌트에 위임한다. checks의 중복 호출과 필드 이전 여부를 확인한다. ':'')+(focus?.names?(focus.requirements.length?'focus.requirements를 요청 원문과 대조한다. ':'요청 원문을 기능별로 나눈다. start·add에서 파일 앞에 --requirements "요청 원문"을 주면 검토까지 이어진다. ')+'focus.decisions와 요청 원문에서 값을 정할 주체와 저장할 주체를 구분하고 결정 근거를 먼저 찾는다. 비공개 원본은 focus.secrets와 기존 타입 후보를 지침 29항의 소유·보관 구조와 대조한다. focus.compare.requirementLayers에 따라 필요한 대상과 관계를 먼저 확인하고 누락된 구현을 이름 변경으로 대체하지 않는다. 그 뒤 focus.names의 각 토큰을 실제 구조와 대조한다. ':'')+design.structureAdvice(focus)+(focus?.compare.entityExistence?'코딩 전에 focus.compare.entityExistence에 따라 실체가 필요한 대상과 단순 값을 나누고 primitiveSlots의 용도를 확인한다. ':'')+(focus?.compare.keeperRole?'keeperOperations와 실제 호출부에서 업무를 진행할 주체를 따로 정하고 Keeper에는 보관과 변경 통지만 맡긴다. ':'')+(focus?.compare.typeFiles?'구현 전에 최상위 타입별 파일과 속성 이름을 정하고 멤버 순서를 확인한다. 추가 파일은 작성 전에 add로 등록한다. ':'')+'코딩 전에 focus가 있으면 현재 확정 규칙과 발췌 지침을 먼저 읽는다. excludedTopics와 notEvidenceFor에 해당하는 구현 방식은 따라 하지 않는다. focus.compare에서 구현할 동작에 맞는 항목을 골라 변경 전후의 값, 성공과 실패 경로를 먼저 정하고 실제 사례와 대조한다. 해당하지 않는 기능을 추가하지 않는다. 과거 사례와 현행 규칙이 다르면 적용 범위를 확인하고 현행 규칙을 우선한다. 이어서 responsibilities의 후보와 실제 호출부 원문에서 어떤 클래스가 상태 변경과 그에 따른 처리를 이미 맡고 있는지 확인한다. 이름은 단서이며 다른 클래스가 맡은 일은 그 클래스에 위임한다. 별도 책임이 필요한 근거가 없으면 같은 상태와 처리를 추가하지 않는다. oojjrs의 기존 유사 구현을 examples와 design에서 찾아 implementation.code 본문을 먼저 읽는다. implementationId는 같은 결과의 해당 id 본문을 가리킨다. 이름과 반환 계약뿐 아니라 실제로 누가 요청을 넘기고 처리하는지, 큐를 비우는 시점과 응답을 묶어 보내는 위치까지 대조한다. partial이면 보이지 않는 동작은 추정하지 않는다. comparison의 반복 패턴과 차이를 항목별로 확인하고, contractChecks는 실제 호출부와 값이 준비되는 시점으로 판단한다. T는 해당 대상이다. 본문에서 주석과 문자열 등은 가렸으며 sketch는 요약이다. 확정 원칙과 현재 계약을 우선하고 notEvidenceFor는 해당 원칙의 근거에서 제외한다. 새 패턴이 필요하거나 판단이 불분명하면 후보와 이유를 먼저 묻는다.',examples}
+        return {status,...precedent.guidance(job,id),project,focus,responsibilities,prefabs,beforeEditing:(prefabs?'prefabs.bindings의 저장 필드명과 참조를 보존하고 routes의 기존 콜백과 갱신 경로를 먼저 확인한다. 같은 입력을 이미 처리하는 컴포넌트에 위임한다. checks의 중복 호출과 필드 이전 여부를 확인한다. ':'')+(focus?.names?(focus.requirements.length?'focus.requirements를 요청 원문과 대조한다. ':'요청 원문을 기능별로 나눈다. start·add에서 파일 앞에 --requirements "요청 원문"을 주면 검토까지 이어진다. ')+'focus.decisions와 요청 원문에서 값을 정할 주체와 저장할 주체를 구분하고 결정 근거를 먼저 찾는다. 비공개 원본은 focus.secrets와 기존 타입 후보를 지침 29항의 소유·보관 구조와 대조한다. focus.compare.requirementLayers에 따라 필요한 대상과 관계를 먼저 확인하고 누락된 구현을 이름 변경으로 대체하지 않는다. 그 뒤 focus.names의 각 토큰을 실제 구조와 대조한다. ':'')+design.structureAdvice(focus)+(focus?.compare.entityExistence?'코딩 전에 focus.compare.entityExistence에 따라 실체가 필요한 대상과 단순 값을 나누고 primitiveSlots의 용도를 확인한다. ':'')+(focus?.compare.keeperRole?'keeperOperations와 실제 호출부에서 업무를 진행할 주체를 따로 정하고 Keeper에는 보관과 변경 통지만 맡긴다. ':'')+(focus?.compare.typeFiles?'구현 전에 최상위 타입별 파일과 속성 이름을 정하고 멤버 순서를 확인한다. 추가 파일은 작성 전에 add로 등록한다. ':'')+'코딩 전에 focus가 있으면 현재 확정 규칙과 발췌 지침을 먼저 읽는다. excludedTopics와 notEvidenceFor에 해당하는 구현 방식은 따라 하지 않는다. focus.compare에서 구현할 동작에 맞는 항목을 골라 변경 전후의 값, 성공과 실패 경로를 먼저 정하고 실제 사례와 대조한다. 해당하지 않는 기능을 추가하지 않는다. 과거 사례와 현행 규칙이 다르면 적용 범위를 확인하고 현행 규칙을 우선한다. 이어서 responsibilities의 후보와 실제 호출부 원문에서 어떤 클래스가 상태 변경과 그에 따른 처리를 이미 맡고 있는지 확인한다. 이름은 단서이며 다른 클래스가 맡은 일은 그 클래스에 위임한다. 별도 책임이 필요한 근거가 없으면 같은 상태와 처리를 추가하지 않는다. oojjrs의 기존 유사 구현을 examples와 design에서 찾아 implementation.code 본문을 먼저 읽는다. implementationId는 같은 결과의 해당 id 본문을 가리킨다. 이름과 반환 계약뿐 아니라 실제로 누가 요청을 넘기고 처리하는지, 큐를 비우는 시점과 응답을 묶어 보내는 위치까지 대조한다. partial이면 보이지 않는 동작은 추정하지 않는다. comparison의 반복 패턴과 차이를 항목별로 확인하고, contractChecks는 실제 호출부와 값이 준비되는 시점으로 판단한다. T는 해당 대상이다. 본문에서 주석과 문자열 등은 가렸으며 sketch는 요약이다. 확정 원칙과 현재 계약을 우선하고 notEvidenceFor는 해당 원칙의 근거에서 제외한다. 새 패턴이 필요하거나 판단이 불분명하면 후보와 이유를 먼저 묻는다.',examples}
+    }
+    if(action==='find'){
+        ensure(job.targets?.length,usage)
+        return precedent.search(precedent.catalog(home),args.join(' '))
+    }
+    if(action==='basis'){
+        ensure(job.status==='needs_basis'&&!args.length,'먼저 start 또는 add로 대상을 등록하세요.')
+        const pending=precedent.pending(job)
+        for(const file of pending)
+            ensure(currentHash(file)===currentHash(path.join(dir,'base',file)),file+' 변경 후에 근거를 소급 등록할 수 없습니다. 기존 변경을 보존하고 oojjrs에게 확인하세요.')
+        const inputs=JSON.parse(fs.readFileSync(0,'utf8').replace(/^\uFEFF/,''))
+        const {accepted,questions}=precedent.resolve(precedent.catalog(home),pending,inputs,job.questions,job.keywordFiles,job.newFiles)
+        job.questions=questions
+        job.basis={...job.basis,...accepted}
+        if(!precedent.pending(job).length)job.status='editing'
+        save(state,job)
+        return {status:job.status,accepted,...precedent.guidance(job,id)}
     }
     if(action==='review'){
+        if(job.status==='needs_basis')return {status:job.status,...precedent.guidance(job,id)}
         if(args.length){
             const current=args.join(' ').trim()
             job.requirements=job.intent&&!current.includes(job.intent)?job.intent+'\n'+current:current
@@ -373,5 +397,5 @@ try{
     const result=main()
     if(action==='show')process.stdout.write(result)
     else console.log(JSON.stringify(result))
-    if(result.status==='changes'||result.status==='blocked')process.exitCode=2
+    if(result.status==='changes'||result.status==='blocked'||result.status==='needs_basis')process.exitCode=2
 }catch(e){console.error(e.message);process.exitCode=1}

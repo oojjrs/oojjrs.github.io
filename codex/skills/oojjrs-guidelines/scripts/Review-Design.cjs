@@ -83,6 +83,11 @@ function includeContracts(files,studies,guide,topics,units,compare,context){
         compare.layerDirection='사용자 쪽 하위에서 코어 쪽 상위로 요청하는 경로와, 상태 소유자가 결과를 발행하고 하위가 구독해 반영하는 경로를 각각 확인한다. 상위가 하위 구현을 알고 표현을 지시하는지 본다. 구독 콜백 실행이나 같은 책임 안의 함수 공유·분리 자체는 위반이 아니다.'
     }
     if(library)return
+    if(guide.rules.some(r=>r.topic==='keyword.reverse')){
+        topics.add('keyword.reverse')
+        topics.add('keyword.unique')
+        compare.roleKeyword='코딩 전에 요구사항에서 누가 언제 무엇을 요청하고 누가 어떤 상태를 바꾸거나 무엇을 반환하는지 먼저 적는다. 동작과 상태를 기준으로 기존 구현을 찾아 실제 진입점에서 위임과 콜백을 거쳐 결과까지 추적한다. UI는 프리팹의 대상과 선택 분기도 확인한다. 같은 화면에서의 선택·조건 조회·준비 상태 변경·시작 요청은 각각 대조한다. 이름이나 호출 문자열만으로 역할을 정하지 않는다. 업무 책임이 같으면 프로젝트·호출명이 달라도 기존 키워드를 사용한다. 역할이 다르면 같은 키워드를 다른 의미로 쓰지 않는다. 실제 사례를 찾지 못하면 구현 전에 oojjrs에게 묻는다.'
+    }
     if(guide.rules.some(r=>r.topic==='design.requiredStructure')){
         for(const topic of ['design.requiredStructure','design.precondition','design.responsibility','data.origin'])topics.add(topic)
         compare.requiredStructure='파일 목록과 무관하게 원문에서 대상마다 누가 결정하고 누가 원본을 가지며 어디서 보관·조회·통지할지 먼저 정한다. structure.steps의 역할은 단서다. 여러 문장에 걸친 관계와 생략된 대상도 함께 대조한다. 기존 구현으로 충족하면 그 경로를 확인하고, 필요한 구조가 통째로 빠졌다면 계획에 추가한다. 단순히 명사마다 클래스를 만들지 않는다.'
@@ -160,7 +165,7 @@ function focus(files,examples,guide,context){
     const transfer=studies.some(s=>s.dimensions.includes('handoff'))
     const completion=studies.some(s=>s.dimensions.includes('completion'))
     const hub=transfer||files.some(f=>/(^|\/)Hub[.]/.test(f))
-    const topics=new Set(['encapsulation.owner'])
+    const topics=new Set(['encapsulation.owner','rule.promotion','work.uncertainty','style.authorship'])
     const units=new Set(['cs.1'])
     const compare={}
     includeContracts(files,studies,guide,topics,units,compare,context)
@@ -329,4 +334,4 @@ const instructions=[
     'In EVERY contract#design# resolution also include peer (an integer from that key’s peers array, indexing studies[study].references) and basis ("precedent", "requirement", "rule", "existing" or "not_applicable"). Cite the peer project and member, the actual difference and the independent reason in Korean. For existing include file and line of an unchanged source obligation. For requirement quote the actual requirement. For not_applicable identify the concrete mismatch in responsibilities. If genuinely unresolved give result unresolved and a blocker. One native finding can cover several keys. Do not treat an unavailable build as evidence of a defect.'
 ].join('\n')
 
-module.exports={scopeFor,focus,structureAdvice,obligations,checks,missing,instructions}
+module.exports={scopeFor,focus,structureAdvice,obligations,checks,missing,instructions,nameTokens}
