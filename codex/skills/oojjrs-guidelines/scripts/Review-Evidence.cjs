@@ -84,10 +84,47 @@ function decisionResult(data,answer){
     return 'false_positive'
 }
 
+function requiredState(data,key,answer,resolutions){
+    const origin=key.startsWith('contract#requiredOrigin#')
+    const other=resolutions[origin?key.replace('requiredOrigin','requiredKeeper'):key.replace('requiredKeeper','requiredOrigin')]
+    const subjects=Object.entries(answer.subjects||{})
+    if(!subjects.length)return 'unresolved'
+    const models=(data.trace?.evidence||data.trace)?.secretModels||[]
+    let finding=false
+    for(const [name,part] of subjects){
+        if(!name.trim()||typeof part?.requirement!=='string'||!part.requirement.trim()||!data.requirements?.includes(part.requirement)||typeof part.why!=='string'||!part.why.trim()||!located(data,part))return 'unresolved'
+        if(part.basis==='omitted'){
+            finding=true
+            continue
+        }
+        const peer=other?.subjects?.[name]
+        if(!peer||peer.requirement!==part.requirement)return 'unresolved'
+        if(['shared','transient','unrelated'].includes(part.basis)){
+            if(part.basis!==peer.basis)return 'unresolved'
+            continue
+        }
+        if(part.basis!=='modeled'||!['modeled','omitted'].includes(peer.basis)||!located(data,part.link))return 'unresolved'
+        const model=models.find(m=>m.Entity===name)
+        if(model){
+            const sites=origin?[model]:model.Keepers
+            if(!sites.some(s=>s.File===part.file&&s.Line===part.line))return 'unresolved'
+            if(!origin&&!model.Access.some(s=>s.File===part.link.file&&s.Line===part.link.line))return 'unresolved'
+        }else if(!cited(data,part)||!cited(data,part.link))return 'unresolved'
+    }
+    if(finding)return 'finding'
+    return answer.result==='false_positive'?'false_positive':'unresolved'
+}
+
 function requirementResult(data,item,answer){
     const subjects=Object.entries(answer.subjects||{})
-    if(!subjects.length)return answer.basis==='scope'&&answer.result==='false_positive'?'false_positive':'unresolved'
+    if(!subjects.length)return !item.roles?.length&&answer.basis==='scope'&&answer.result==='false_positive'?'false_positive':'unresolved'
     let finding=answer.result==='finding'
+    for(const role of item.roles||[]){
+        const entry=answer.roles?.[role]
+        if(!located(data,entry)||typeof entry.why!=='string'||!entry.why.trim())return 'unresolved'
+        if(entry.basis==='omitted')finding=true
+        else if(!['connected','unrelated'].includes(entry.basis))return 'unresolved'
+    }
     for(const [quote,subject] of subjects){
         if(!quote.trim()||!item.clause.includes(quote)||typeof subject?.why!=='string'||!subject.why.trim())return 'unresolved'
         if(!located(data,subject))return 'unresolved'
@@ -146,6 +183,7 @@ function guardResult(data,item,answer){
 
 function classify(data,key,item,answer,resolutions){
     if(typeof answer.reason!=='string'||!answer.reason.trim())return 'unresolved'
+    if(/^contract#required(Origin|Keeper)#/.test(key))return requiredState(data,key,answer,resolutions)
     if(key.startsWith('contract#primitive#'))return primitiveResult(data,answer)
     if(key.startsWith('contract#keeper#'))return keeperResult(data,item,answer,resolutions)
     if(key.startsWith('contract#secret#'))return secretResult(data,item,answer)
@@ -174,6 +212,11 @@ function classify(data,key,item,answer,resolutions){
 }
 
 function comment(key,item,reason,answer){
+    if(/^contract#required(Origin|Keeper)#/.test(key)){
+        const [name,site]=Object.entries(answer.subjects).find(([,s])=>s.basis==='omitted')
+        const links=item.links.map(s=>s.replace('X',name)).join(' · ')
+        return '- [P2] '+links+' 구조를 확인하세요 — '+site.file+':'+site.line+'\n  '+site.why+' '+reason
+    }
     if(key.startsWith('contract#primitive#'))
         return '- [P2] '+item.Owner+'.'+item.Name+'에 필요한 엔터티를 연결하세요 — '+item.File+':'+item.Line+'\n  '+reason
     if(key.startsWith('contract#keeper#'))
@@ -185,7 +228,7 @@ function comment(key,item,reason,answer){
         return '- [P2] 값 결정 경로가 빠졌습니다'+site+'\n  '+item.clause+' — '+reason
     }
     if(key.startsWith('contract#requirement#')){
-        const subjects=Object.entries(answer.subjects)
+        const subjects=Object.entries({...answer.subjects,...answer.roles})
         const [quote,proof]=subjects.find(([,s])=>s.basis==='omitted')||subjects[0]
         return '- [P2] 요구한 기능의 구현을 확인하세요 — '+proof.file+':'+proof.line+'\n  '+quote+' — '+proof.why+' '+reason
     }
@@ -214,13 +257,14 @@ function comment(key,item,reason,answer){
 function enforce(data,resolutions,findings,deferred){
     prefabs.enforce(data,resolutions,findings,deferred,cited)
     for(const [key,item] of Object.entries(data.required)){
-        if(!/^contract#(parse|screen|guard|fallback|names|requirement|secret|decision|primitive|keeper)#/.test(key))continue
+        if(!/^contract#(parse|screen|guard|fallback|names|requirement|secret|decision|primitive|keeper|requiredOrigin|requiredKeeper)#/.test(key))continue
         const answer=resolutions[key]||{}
         const result=classify(data,key,item,answer,resolutions)
         const reason=typeof answer.reason==='string'&&answer.reason.trim()||'근거 누락'
         resolutions[key]={...answer,result,reason}
         if(result==='unresolved'){
-            if(key.startsWith('contract#primitive#'))deferred.add(key+' '+item.Owner+'.'+item.Name+' 실체가 필요한 대상인지 값 자체인지 확인 필요')
+            if(/^contract#required(Origin|Keeper)#/.test(key))deferred.add(key+' 요구사항에 따른 '+item.links.join(' · ')+' 필요 여부와 구현 위치 확인 필요')
+            else if(key.startsWith('contract#primitive#'))deferred.add(key+' '+item.Owner+'.'+item.Name+' 실체가 필요한 대상인지 값 자체인지 확인 필요')
             else if(key.startsWith('contract#keeper#'))deferred.add(key+' '+item.Owner+'.'+item.Name+' 업무 진행과 보관의 책임 확인 필요')
             else if(key.startsWith('contract#secret#'))deferred.add(key+' '+item.Name+'의 소유 엔터티·보관·접근 경로 확인 필요')
             else if(key.startsWith('contract#decision#'))deferred.add(key+' 결과 저장과 별개로 어떤 입력에서 값을 정하는지 확인 필요 — '+item.clause)
@@ -240,6 +284,10 @@ function enforce(data,resolutions,findings,deferred){
 
 const instructions=[
     prefabs.instructions,
+    'Start with focus.structure.steps BEFORE inspecting names. Infer necessary roles from the whole task. Correlate across clauses by subject, including pronouns, and distinguish decision, original data, ownership, retention across operations, lookup and publication. Tags and cue indexes are hints, never an exhaustive list or proof. In each contract#requirement# with roles also give roles keyed by every listed role, each {basis:"connected"|"omitted"|"unrelated"|"unknown",file,line,why}. Cite the actual implementation, or nearest changed line for a missing role. Use unrelated with explanation for a lexical mismatch only. A missing role is a finding. A role can be implemented by an existing type. Do not invent a type per verb.',
+    'For contract#requiredOrigin# and contract#requiredKeeper# judge existence independently of files and suffixes. Apply design.requiredStructure and pattern.29 to server-exclusive authoritative domain state. A server-only value decided from inputs and retained as history for the next decision IS private original state even without a packet, disclosure rule, persistence request, separate owner in current code or explicit secrecy wording. A domain object doing the computation can still be improperly storing its results. A correct algorithm, holding the entity directly, or the absence of a Keeper driving business logic cannot clear these checks.',
+    'Resolve BOTH keys with matching subjects keyed by domain type X (infer the intended base if missing). Each subject is {requirement:exact quote identifying this subject,basis,file,line,why} with the SAME quote in both keys and Korean reasoning. Handle each distinct state separately. Use the whole requirements, inspect existing project sources first. For requiredOrigin, modeled needs file,line at XSecret and link:{file,line} at X.Secret owning the original. For requiredKeeper, modeled needs file,line at XKeeper managing X and link:{file,line} at Hub.Keeper.X. Verify actual use, lifetime and registration. Look up unchanged code with read_source.',
+    'A missing structure or link requires basis "omitted" at the nearest changed line, result finding, naming the specific missing types and links. Give independent native findings for missing original ownership [contract#requiredOrigin#0] and missing storage [contract#requiredKeeper#0]. Include the consequence and minimal correction. Do not let one omission excuse the other. Group other markers for the same defect. Only exempt with source evidence for "shared" values, "transient" intermediate computations without retained domain state, or "unrelated" subjects outside this contract. Missing declarations, a server-local namespace or missing network behavior alone do not justify an exemption. If no subject qualifies, identify the apparent candidate and explain the exemption in BOTH keys. Use false_positive only for evidenced exemptions or modeled links. Truly inaccessible evidence is unresolved.',
     'For EVERY contract#primitive# identify what this slot denotes in its own domain. Include requiresEntity (boolean), basis and a Korean reason. Work from the required subjects, through candidates, storage, history, comparisons and arguments. If an actual subject must exist, could an arbitrary primitive with no such subject fill the slot? A promise of valid inputs, an outer object, equality by key, same-task callers or a similarly named type in a different domain cannot establish that link. No runtime failure is needed for a style finding.',
     'If the primitive stands in for a required entity, use requiresEntity true, basis "substitute", result finding. Identify the missing entity link and the path to the use. Group the same defect into ONE native finding with all relevant [contract#primitive#N] markers. For false_positive give proof:{file,line} at the actual use. Use "scalar" for a value that is itself the fact, attribute, setting or projection, "boundary" for lookup by key or wire representation (both false), "resolved" with true for a proven link to the real entity before use. Do not demand wrappers for independent scalars. Unknown evidence requires unresolved.',
     'For EVERY contract#keeper# inspect the body and Calls including callee implementations. Independently of secret structure and correct calculations, identify who initiates the business action, chooses policy inputs, controls sequence and calls the decision maker. Compare with contract#decision# proof. A Keeper driving any of these steps, even via delegation, requires basis "workflow", result finding and its own native [contract#keeper#N] finding with concrete lines and where responsibility belongs. Keep separate from primitive findings. For false_positive supply proof:{file,line} and basis "storage" for bookkeeping, CRUD or lookup, "notification" for change publication or "unrelated" for an unrelated role with evidence. Explain each call in Korean. Missing evidence requires unresolved.',

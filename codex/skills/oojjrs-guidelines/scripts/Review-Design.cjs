@@ -28,6 +28,26 @@ function decisionVerb(clause){
     return clause.match(/(?<![가-힣])(?:정하|정해|정한(?:다|뒤)|정할|고르|골라|뽑|산출하|산정하)|(?:결정|선택|계산|추첨|선정|배정|산출|산정)(?:하|한다|해|할|한(?:다|뒤)|을|$)|\b(?:decide|determine|calculate|compute|choose|pick|select|roll|derive|allocate)(?:s|d|ed|ing)?\b/iu)?.[0]
 }
 
+function structurePlan(clauses,secret){
+    const evidence={
+        decide:decisionVerb,
+        retain:s=>/보관|저장|유지|관리|이력|기록|직전|최근|누적|\b(?:store|save|keep|retain|manage|history|previous|last|persist)\w*\b/iu.test(s),
+        publish:s=>/변경.{0,16}(구독|통지|알)|구독|발행|통지|\b(?:notif\w+|subscrib\w+|publish\w+)\b/iu.test(s),
+        server:s=>/서버|호스트|\b(?:server|host)\b/iu.test(s),
+        restricted:s=>/전용|에서만|만 (?:사용|관리|보관)|비공개|숨기|숨겨|공개하지|노출하지|\b(?:only|private|secret|hidden|exclusive)\b/iu.test(s)
+    }
+    const cues={}
+    for(const [role,match] of Object.entries(evidence))
+        cues[role]=clauses.flatMap((clause,i)=>match(clause)?[i]:[])
+    const roles=['decide','retain','publish']
+    const steps=clauses.map((clause,i)=>({clause,roles:roles.filter(role=>cues[role].includes(i))}))
+    const plan={steps}
+    if(secret&&(cues.server.length||cues.restricted.length)){
+        plan.privateState={cues,origin:['XSecret','X.Secret'],storage:['XKeeper','Hub.Keeper.X']}
+    }
+    return plan
+}
+
 function includeContracts(files,studies,guide,topics,units,compare,context){
     const library=(guide.scope||'').split(',').some(scope=>/^(?:code|unity)\/library(?:\/|$)/.test(scope))
     const paths=files.filter(f=>/\.cs$/i.test(f)&&(library||!/(^|\/)(?:Packages|Library|Plugins)\//i.test(f)))
@@ -63,6 +83,10 @@ function includeContracts(files,studies,guide,topics,units,compare,context){
         compare.layerDirection='사용자 쪽 하위에서 코어 쪽 상위로 요청하는 경로와, 상태 소유자가 결과를 발행하고 하위가 구독해 반영하는 경로를 각각 확인한다. 상위가 하위 구현을 알고 표현을 지시하는지 본다. 구독 콜백 실행이나 같은 책임 안의 함수 공유·분리 자체는 위반이 아니다.'
     }
     if(library)return
+    if(guide.rules.some(r=>r.topic==='design.requiredStructure')){
+        for(const topic of ['design.requiredStructure','design.precondition','design.responsibility','data.origin'])topics.add(topic)
+        compare.requiredStructure='파일 목록과 무관하게 원문에서 대상마다 누가 결정하고 누가 원본을 가지며 어디서 보관·조회·통지할지 먼저 정한다. structure.steps의 역할은 단서다. 여러 문장에 걸친 관계와 생략된 대상도 함께 대조한다. 기존 구현으로 충족하면 그 경로를 확인하고, 필요한 구조가 통째로 빠졌다면 계획에 추가한다. 단순히 명사마다 클래스를 만들지 않는다.'
+    }
     if(guide.rules.some(r=>r.topic==='entity.existence')){
         for(const topic of ['entity.existence','design.precondition','parameter.contract'])topics.add(topic)
         compare.entityExistence='각 영역에서 실제로 존재해야 하는 대상을 먼저 정한다. 인자·필드·후보·이력에 임의의 기본형을 넣어도 동작한다면 실체가 빠졌는지 확인한다. 비교에 키만 쓰더라도 대상 자체가 전제이면 해당 엔터티를 받고 보관한다. 다른 영역의 동명 타입이나 외부를 감싼 구조만으로는 실체가 연결되지 않는다. 값 자체가 목적이거나 조회·전송 경계에서 키만 쓰는 경우와 구별한다.'
@@ -75,7 +99,7 @@ function includeContracts(files,studies,guide,topics,units,compare,context){
     if(guide.passages.some(p=>p.id==='pattern.29')){
         topics.add('data.origin')
         units.add('pattern.29')
-        compare.secret='서버가 클라이언트에 숨겨야 하는 원본을 관리한다면 먼저 그 대상 X를 정한다. XSecret은 원본 값, X는 Secret을 소유하는 엔터티, XKeeper는 X를 등록·조회·갱신·제거하는 주체다. Server.Hub.Keeper.X에서 접근하고 생성과 정리 시점을 확인한다. XSecret을 부모 속성에 바로 넣거나 X라는 속성 이름으로 X 타입을 대신하지 않는다. 허용된 값만 공개한다. 일반 서버 내부 값에 일괄 적용하지 않는다.'
+        compare.secret='서버가 클라이언트에 숨겨야 하는 원본을 관리한다면 먼저 그 대상 X를 정한다. XSecret은 원본 값, X는 Secret을 소유하는 엔터티, XKeeper는 X를 등록·조회·갱신·제거하는 주체다. Server.Hub.Keeper.X에서 접근하고 생성과 정리 시점을 확인한다. XSecret을 부모 속성에 바로 넣거나 X라는 속성 이름으로 X 타입을 대신하지 않는다. 허용된 값만 공개한다. 서버에서만 정하고 이후 판단을 위해 이력을 남기는 도메인 원본은 전송이나 공개 요구가 없어도 해당한다. structure.privateState의 원문 단서를 같은 대상끼리 연결한다. 파일 후보가 비어 있어도 원본과 보관 계층을 각각 계획에 포함한다. 임시 계산값·공유값이나 일반 내부 상태에는 일괄 적용하지 않는다.'
     }
     if(guide.rules.some(r=>r.topic==='naming.structure')){
         topics.add('naming.structure')
@@ -167,12 +191,14 @@ function focus(files,examples,guide,context){
     const boundary=guide.references?.find(r=>r.id==='hub.client.boundary')
     if(boundary&&units.has(boundary.id))passages.push(boundary)
     const plan={rules,passages,compare}
-    if(compare.nameLayers){
+    if(compare.nameLayers||compare.requiredStructure){
         plan.requirements=(context||'').split(/\r?\n+|(?<=[.!?。！？])\s+|(?<=고),\s+|,\s+(?=and\b)/i).map(s=>s.trim()).filter(Boolean)
         plan.decisions=plan.requirements.filter(decisionVerb)
         plan.names=files.filter(f=>/\.cs$/i.test(f)&&!/(^|\/)(?:Packages|Library|Plugins)\//i.test(f))
             .map(file=>({file,tokens:nameTokens(file.split('/').at(-1).slice(0,-3))}))
     }
+    if(compare.requiredStructure&&plan.requirements?.length)
+        plan.structure=structurePlan(plan.requirements,compare.secret)
     if(compare.secret){
         plan.secrets=files.filter(f=>/[^/]Secret\.cs$/i.test(f)&&!/(^|\/)(?:Packages|Library|Plugins)\//i.test(f)).map(file=>{
             const entity=file.split('/').at(-1).slice(0,-9)
@@ -182,11 +208,29 @@ function focus(files,examples,guide,context){
     return plan
 }
 
+function structureAdvice(focus){
+    if(!focus?.structure)return ''
+    const advice='파일명보다 먼저 focus.structure.steps와 요구 원문에서 필요한 역할을 도출하고 기존 구현과 계획을 대조한다. '
+    if(!focus.structure.privateState)return advice
+    const pending=[]
+    if(!focus.secrets.length&&!focus.secretModels?.length)pending.push('XSecret → X.Secret')
+    if(!focus.names.some(entry=>/[\p{L}\p{N}_]Keeper\.cs$/iu.test(entry.file))&&!focus.secretModels?.some(m=>m.Keepers.length))pending.push('XKeeper → Hub.Keeper.X')
+    const warning=pending.length?'계획에서 확인되지 않은 후보 경로는 '+pending.join(', ')+'이다. 기존 코드에서 먼저 찾고 실제로 누락된 파일만 작성 전에 add로 등록한다. ':''
+    return advice+'서버 전용 원본과 이력이 있으면 대상마다 XSecret → X.Secret 및 XKeeper → Hub.Keeper.X의 실제 연결을 각각 확인한다. 결정 주체가 보관까지 겸하지 않게 한다. '+warning
+}
+
 function obligations(plan,trace){
     const items={}
     for(const [topic,check] of Object.entries(plan.compare))items['contract#intent#'+topic]={check}
-    for(const [i,clause] of (plan.requirements||[]).entries())
-        items['contract#requirement#'+i]={clause}
+    if(plan.structure?.privateState){
+        const {cues,origin,storage}=plan.structure.privateState
+        items['contract#requiredOrigin#0']={cues,links:origin}
+        items['contract#requiredKeeper#0']={cues,links:storage}
+    }
+    for(const [i,clause] of (plan.requirements||[]).entries()){
+        const roles=plan.structure?.steps[i].roles
+        items['contract#requirement#'+i]=roles?.length?{clause,roles}:{clause}
+    }
     const facts=trace?.evidence||trace
     for(const [check,field,kind] of [['entityExistence','primitiveSlots','primitive'],['keeperRole','keeperOperations','keeper']]){
         if(!plan.compare[check])continue
@@ -285,4 +329,4 @@ const instructions=[
     'In EVERY contract#design# resolution also include peer (an integer from that key’s peers array, indexing studies[study].references) and basis ("precedent", "requirement", "rule", "existing" or "not_applicable"). Cite the peer project and member, the actual difference and the independent reason in Korean. For existing include file and line of an unchanged source obligation. For requirement quote the actual requirement. For not_applicable identify the concrete mismatch in responsibilities. If genuinely unresolved give result unresolved and a blocker. One native finding can cover several keys. Do not treat an unavailable build as evidence of a defect.'
 ].join('\n')
 
-module.exports={scopeFor,focus,obligations,checks,missing,instructions}
+module.exports={scopeFor,focus,structureAdvice,obligations,checks,missing,instructions}

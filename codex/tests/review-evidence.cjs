@@ -208,6 +208,51 @@ test('private data needs the actual owner, keeper and access path, not a same-na
     assert.match(absent.findings[0],/Answer/)
 })
 
+test('missing original and missing storage are actionable separately or together',()=>{
+    const origin='contract#requiredOrigin#0',keeper='contract#requiredKeeper#0'
+    const file='Round.cs',requirement='서버에서만 순번을 정하고 이력을 보관한다.'
+    const required={[origin]:{links:['XSecret','X.Secret']},[keeper]:{links:['XKeeper','Hub.Keeper.X']}}
+    const at=Line=>({File:file,Line})
+    const model={...at(1),Entity:'Turn',Keepers:[at(3)],Access:[at(4)]}
+    const packet={requirements:requirement,required,origins:{files:[{file,ranges:[[1,5]]}]},trace:{evidence:{secretModels:[model]}}}
+    const answer=(basis,line)=>({result:'false_positive',reason:'원본 및 보관 위치 확인',subjects:{
+        Turn:{requirement,basis,file,line,link:{file,line:line+1},why:'순번의 변경 이력'}
+    }})
+    const run=(a,b)=>decide(packet,{[origin]:a,[keeper]:b},'pass','')
+    const first=answer('modeled',1),second=answer('modeled',3),absent=answer('omitted',5)
+    assert.equal(run(first,second).decision,'pass')
+    assert.equal(run(first,answer('modeled',4)).decision,'blocked')
+    assert.equal(run(first,answer('unrelated',4)).decision,'blocked')
+    assert.equal(run(first,absent).findings.length,1)
+    assert.equal(run(absent,second).findings.length,1)
+    packet.trace.evidence.secretModels=[]
+    const both=run(absent,absent)
+    assert.equal(both.decision,'changes')
+    assert.equal(both.findings.length,2)
+    assert.match(both.findings[0],/TurnSecret.*Turn.Secret/)
+    assert.match(both.findings[1],/TurnKeeper.*Hub.Keeper.Turn/)
+    assert.equal(run(first,second).decision,'blocked')
+    assert.equal(run({},{}).decision,'blocked')
+    assert.equal(run(answer('unknown',5),absent).decision,'blocked')
+    for(const [basis,text] of [['shared','서버가 정한 순번을 즉시 모두에게 공개한다.'],['transient','서버가 임시 순번을 계산 후 버린다.']]){
+        packet.requirements=text
+        const exemption=answer(basis,5)
+        assert.equal(run(exemption,exemption).decision,'blocked')
+        exemption.subjects.Turn.requirement=text
+        assert.equal(run(exemption,exemption).decision,'pass')
+    }
+})
+
+test('proving an entity exists does not prove a requested operation exists',()=>{
+    const key='contract#requirement#0',clause='점수 변경을 알린다.'
+    const packet={required:{[key]:{clause,roles:['publish']}},sources:[{file:'Score.cs',source:'class Score {}'}]}
+    const subject={file:'Score.cs',line:1,basis:'connected',why:'점수'}
+    const run=publish=>decide(packet,{[key]:{result:'false_positive',reason:'발행 확인',subjects:{점수:subject},roles:{publish}}},'pass','')
+    assert.equal(run().decision,'blocked')
+    assert.equal(run({...subject,basis:'omitted',why:'변경 발행이 없다.'}).decision,'changes')
+    assert.equal(run({...subject,line:2}).decision,'blocked')
+})
+
 test('a missing subject requires implementation even when the name no longer mentions it',()=>{
     const key='contract#requirement#0'
     const clause='방장의 이름을 표시한다.'

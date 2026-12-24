@@ -205,6 +205,41 @@ test('preflight and review separate actual subjects and Keeper operations even w
     assert.deepEqual(design.obligations(library,trace),{})
 })
 
+test('requirements imply separate source and storage checks even without matching declarations',()=>{
+    const guide={scope:'code/csharp',rules:[{topic:'design.requiredStructure'},{topic:'naming.structure'}],passages:[{id:'pattern.29'}]}
+    const task='서버가 순번을 정한다. 이 값은 서버에서만 쓴다. 다음 계산에 이전 이력을 쓴다. 변경을 알린다.'
+    const plan=design.focus(['Turn.cs'],[],guide,task)
+    assert.deepEqual(plan.secrets,[])
+    assert.deepEqual(plan.structure.privateState.cues.server,[0,1])
+    assert.deepEqual(plan.structure.privateState.cues.restricted,[1])
+    const empty=design.obligations(plan,{})
+    assert.deepEqual(empty['contract#requiredOrigin#0'].links,['XSecret','X.Secret'])
+    assert.deepEqual(empty['contract#requiredKeeper#0'].links,['XKeeper','Hub.Keeper.X'])
+    assert.deepEqual(empty['contract#requirement#0'].roles,['decide'])
+    assert.deepEqual(empty['contract#requirement#2'].roles,['retain'])
+    assert.deepEqual(empty['contract#requirement#3'].roles,['publish'])
+    const existing=design.obligations(plan,{secretModels:[{File:'TurnSecret.cs',Entity:'Turn'}]})
+    assert.deepEqual(existing['contract#requiredKeeper#0'],empty['contract#requiredKeeper#0'])
+    assert.equal(existing['contract#secret#0'].Entity,'Turn')
+    assert.equal(design.focus(['X.cs'],[],guide,'The server picks a route and keeps its history.').structure.privateState.cues.server[0],0)
+    assert.equal(design.focus(['X.cs'],[],guide,'화면 색상을 저장한다.').structure.privateState,undefined)
+    assert.equal(design.focus(['X.cs'],[],{...guide,scope:'code/library'},task).structure,undefined)
+    assert.equal(design.focus(['Plugins/Sdk.cs'],[],guide,task).structure,undefined)
+})
+
+test('preflight highlights absent candidates without requiring duplicate files',()=>{
+    const guide={scope:'code/csharp',rules:[{topic:'design.requiredStructure'}],passages:[{id:'pattern.29'}]}
+    const plan=files=>design.focus(files,[],guide,'서버에서만 순번을 정하고 이전 이력을 보관한다.')
+    const pending=design.structureAdvice(plan(['Turn.cs','Hub.Keeper.cs']))
+    assert.match(pending,/확인되지 않은 후보 경로는 XSecret → X.Secret, XKeeper → Hub.Keeper.X/)
+    assert.match(design.structureAdvice(plan(['TurnSecret.cs'])),/확인되지 않은 후보 경로는 XKeeper/)
+    assert.match(design.structureAdvice(plan(['TurnKeeper.cs'])),/확인되지 않은 후보 경로는 XSecret/)
+    const existing=plan(['Turn.cs'])
+    existing.secretModels=[{Keepers:[{File:'TurnKeeper.cs',Line:4}]}]
+    assert.doesNotMatch(design.structureAdvice(existing),/확인되지 않은 후보/)
+    assert.equal(design.structureAdvice(undefined),'')
+})
+
 test('server private data and a requested choice have independent contracts outside Mines',()=>{
     const guide={scope:'code/csharp',rules:[{topic:'naming.structure'}],passages:[{id:'pattern.29'}]}
     const files=['Server/AnswerSecret.cs']
