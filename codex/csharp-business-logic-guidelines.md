@@ -123,7 +123,7 @@
 28. **Replay · Collecting packets and saving each match (Mines)**
     `Hub.Net` records each request after filling in the requester ID and before transmission. Serialize the response before applying state changes, then pass it to `Hub.Replay.Receive()` afterward so even the last response belongs to the match. Once a new match ID is known, prepend the create, restart, or continue request to that match's record. `ReplayCodec` handles encoding and `ReplayArchive` handles the file format. Dequeue a record after a successful local save and run cloud operations in order. Merge by account and `TableId`. Await `FlushAsync()` at shutdown.
 
-29. **Server-only source data · `XSecret` and `XKeeper` (Mines)**
+29. **Server-only source data · `XSecret` and `XKeeper`**
     Name types internal to `Server` by their actual roles. Use `XSecret` for **original data that the server must keep private from the client**, `XKeeper` for the type that stores and retrieves it, and `Server.Hub.Keeper.X` as the access path. Mines stores an `Answer` containing `AnswerSecret` in `AnswerKeeper` by cell ID. Register and remove answers as cells are created and deleted. Clear the Keeper during match and session cleanup.
     **Keep the original data on the server. When the game rules allow disclosure, copy only the values to reveal into the shared `Record` and send it.** For example, fill in `CellRecord.Number` and call `Ship()` when revealing a cell. [Keeper definition in Hub](https://oojjrs.github.io/kr/unity/hub-architecture/)
 

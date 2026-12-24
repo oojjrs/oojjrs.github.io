@@ -190,6 +190,26 @@ test('guard decisions start with actual boundaries and stay mandatory without ex
     assert.deepEqual(design.focus(['Assets/Plugins/Vendor.cs'],[],guide).compare,{})
 })
 
+test('server private data and a requested choice have independent contracts outside Mines',()=>{
+    const guide={scope:'code/csharp',rules:[{topic:'naming.structure'}],passages:[{id:'pattern.29'}]}
+    const files=['Server/AnswerSecret.cs']
+    const plan=design.focus(files,[],guide,'서버가 칸의 정답을 정하고, 결과를 보관한다.')
+    assert.deepEqual(plan.secrets,[{file:files[0],entity:'Answer',owner:'Answer.Secret',keeper:'AnswerKeeper',access:'Hub.Keeper.Answer'}])
+    assert.ok(plan.compare.decision&&plan.compare.secret)
+    const trace={secretModels:[{File:files[0],Entity:'Answer'}],writes:[{Target:'Secret',Input:'secret'}]}
+    const required=design.obligations(plan,trace)
+    assert.deepEqual(required,design.obligations(plan,{evidence:trace}))
+    assert.equal(required['contract#decision#0'].clause,'서버가 칸의 정답을 정하고')
+    assert.equal(required['contract#secret#0'].Entity,'Answer')
+    assert.deepEqual(required['contract#intent#decision'].writes,trace.writes)
+    const store=design.focus(files,[],guide,'이미 결정된 정답을 저장한다.')
+    assert.deepEqual(store.decisions,[])
+    assert.equal(design.obligations(store,trace)['contract#decision#0'],undefined)
+    const library=design.focus(files,[],{...guide,scope:'code/library'},'설정을 보관한다.')
+    assert.equal(library.compare.secret,undefined)
+    assert.equal(design.obligations(library,trace)['contract#secret#0'],undefined)
+})
+
 test('requested relations survive absent identifiers and missing declaration traces',()=>{
     const guide={scope:'code/csharp',rules:[{topic:'naming.structure'}],passages:[]}
     const files=['Client/Status.cs']

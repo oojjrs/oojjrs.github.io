@@ -24,6 +24,10 @@ function nameTokens(name){
         .split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(word=>word[0].toUpperCase()+word.slice(1))
 }
 
+function decisionVerb(clause){
+    return clause.match(/(?<![가-힣])(?:정하|정해|정한(?:다|뒤)|정할|고르|골라|뽑|산출하|산정하)|(?:결정|선택|계산|추첨|선정|배정|산출|산정)(?:하|한다|해|할|한(?:다|뒤)|을|$)|\b(?:decide|determine|calculate|compute|choose|pick|select|roll|derive|allocate)(?:s|d|ed|ing)?\b/iu)?.[0]
+}
+
 function includeContracts(files,studies,guide,topics,units,compare,context){
     const library=(guide.scope||'').split(',').some(scope=>/^(?:code|unity)\/library(?:\/|$)/.test(scope))
     const paths=files.filter(f=>/\.cs$/i.test(f)&&(library||!/(^|\/)(?:Packages|Library|Plugins)\//i.test(f)))
@@ -60,9 +64,15 @@ function includeContracts(files,studies,guide,topics,units,compare,context){
     }
     if(library)return
     const names=paths.map(f=>f.split('/').at(-1).slice(0,-3))
+    if(guide.passages.some(p=>p.id==='pattern.29')){
+        topics.add('data.origin')
+        units.add('pattern.29')
+        compare.secret='서버가 클라이언트에 숨겨야 하는 원본을 관리한다면 먼저 그 대상 X를 정한다. XSecret은 원본 값, X는 Secret을 소유하는 엔터티, XKeeper는 X를 등록·조회·갱신·제거하는 주체다. Server.Hub.Keeper.X에서 접근하고 생성과 정리 시점을 확인한다. XSecret을 부모 속성에 바로 넣거나 X라는 속성 이름으로 X 타입을 대신하지 않는다. 허용된 값만 공개한다. 일반 서버 내부 값에 일괄 적용하지 않는다.'
+    }
     if(guide.rules.some(r=>r.topic==='naming.structure')){
         topics.add('naming.structure')
         for(const id of ['cs.22','naming.L5','naming.1','naming.2','naming.3','naming.4','naming.5','naming.L17','naming.L18','naming.L20','naming.L21','naming.L22','naming.L26','naming.L27'])units.add(id)
+        compare.decision='누가 어떤 입력과 규칙으로 값을 정하고 누가 결과를 저장하는지 따로 확인한다. 계산·선택·조회가 처음 이루어지는 곳까지 추적한다. 이미 정해진 값을 받는 생성자·대입·변경 통지로 값 결정 요구를 충족할 수 없다. 앞단에서 정했다면 그 코드를 찾는다. 결정이 필요한데 기준이 없으면 구현 전에 물어본다. 저장만 요청받았을 때 별도 결정을 추가하지 않는다.'
         compare.requirementLayers='파일명과 선언을 보기 전에 요구 원문에서 누가 무엇을 대상으로 무슨 일을 하는지 나눈다. 이름에서 사라진 대상도 포함한다. 대상마다 실제 소유자·생성·조회와 값이 연결되는 경로를 찾는다. 그 대상이 없어도 무관한 값을 그대로 넣을 수 있다면 해당 기능이 정말 성립하는지 확인한다. 하나만 다뤄도 대상과의 관계가 필요하다. 기존 타입이나 조회로 성립하는 역할과 자체로 완결된 값에 별도 클래스를 강제하지 않는다. 필요한 연결이 없으면 구현 누락이다. 범위 안에서 먼저 구현하거나 설계·범위가 불명확하면 빠진 전제와 후보를 제시하고 작업 전에 묻는다. 이름을 줄여 기능을 축소하지 않는다.'
         compare.nameLayers='요구한 기능의 대상과 관계를 확보한 뒤 파일과 선언마다 첫 토큰부터 각 토큰이 가리키는 실제 소유·구조·관계·역할과 바로 다음 토큰으로 이어지는 근거를 짚는다. 파일명 분해는 후보일 뿐이다. 요구 문장에 나온 명사, 무관한 다른 영역의 동명 필드, 같은 이름을 복제한 함수·이벤트만으로 독립 계층을 만들지 않는다. 요구나 기존 계약에서 필요하지 않고 실제 의미도 없는 경계만 이름에서 덜어낸다. 하나의 개념은 한 토큰으로 둔다. 기존 계약·외부 명칭을 지키고 판단이 갈리면 작명 전에 후보와 이유를 묻는다.'
     }
@@ -151,8 +161,15 @@ function focus(files,examples,guide,context){
     const plan={rules,passages,compare}
     if(compare.nameLayers){
         plan.requirements=(context||'').split(/\r?\n+|(?<=[.!?。！？])\s+|(?<=고),\s+|,\s+(?=and\b)/i).map(s=>s.trim()).filter(Boolean)
+        plan.decisions=plan.requirements.filter(decisionVerb)
         plan.names=files.filter(f=>/\.cs$/i.test(f)&&!/(^|\/)(?:Packages|Library|Plugins)\//i.test(f))
             .map(file=>({file,tokens:nameTokens(file.split('/').at(-1).slice(0,-3))}))
+    }
+    if(compare.secret){
+        plan.secrets=files.filter(f=>/[^/]Secret\.cs$/i.test(f)&&!/(^|\/)(?:Packages|Library|Plugins)\//i.test(f)).map(file=>{
+            const entity=file.split('/').at(-1).slice(0,-9)
+            return {file,entity,owner:entity+'.Secret',keeper:entity+'Keeper',access:'Hub.Keeper.'+entity}
+        })
     }
     return plan
 }
@@ -162,6 +179,16 @@ function obligations(plan,trace){
     for(const [topic,check] of Object.entries(plan.compare))items['contract#intent#'+topic]={check}
     for(const [i,clause] of (plan.requirements||[]).entries())
         items['contract#requirement#'+i]={clause}
+    const facts=trace?.evidence||trace
+    if(plan.compare.secret){
+        for(const [i,model] of (facts?.secretModels||[]).entries()){
+            if(/(^|\/)(?:Packages|Library|Plugins)\//i.test(model.File))continue
+            items['contract#secret#'+i]=model
+        }
+    }
+    for(const [i,clause] of (plan.decisions||[]).entries())
+        items['contract#decision#'+i]={clause}
+    if(plan.decisions?.length&&facts?.writes?.length)items['contract#intent#decision'].writes=facts.writes
     if(!plan.names)return items
     const files=new Set(plan.names.map(f=>f.file))
     const groups=new Map()

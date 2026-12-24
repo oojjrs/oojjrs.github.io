@@ -151,6 +151,38 @@ test('merging a missing value requires a specification or a pre-task contract',(
     assert.equal(run({basis:'distinct',proof}),'pass')
 })
 
+test('a parameter write cannot stand in for a decision computed in the caller',()=>{
+    const key='contract#decision#0'
+    const file='Map.cs'
+    const packet={required:{[key]:{clause:'주변 개수를 계산한다.'}},trace:{evidence:{writes:[{File:file,Line:2}]}},
+        sources:[{file,source:'var number = neighbors.Count(t => t.IsTarget());\nSecret.Number = number;'}]}
+    const run=(basis,line)=>decide(packet,{[key]:{result:'false_positive',reason:'주변 칸 검사',basis,proof:{file,line},inputs:'인접 칸의 정답'}},'pass','')
+    assert.equal(run('computed',1).decision,'pass')
+    assert.equal(run('computed',2).decision,'blocked')
+    assert.equal(run('storage',2).decision,'changes')
+    assert.equal(run('omitted',2).decision,'changes')
+    assert.equal(run('unrelated',2).decision,'blocked')
+    assert.equal(run('unknown',2).decision,'blocked')
+})
+
+test('private data needs the actual owner, keeper and access path, not a same-named property',()=>{
+    const key='contract#secret#0'
+    const file='Model.cs'
+    const at=line=>({file,line})
+    const model={File:file,Line:1,Entity:'Answer',Name:'AnswerSecret',Entities:[{File:file,Line:2}],Keepers:[{File:file,Line:4}],Access:[{File:file,Line:5}]}
+    const packet={required:{[key]:model},origins:{files:[{file,ranges:[[1,6]]}]}}
+    const answer={result:'false_positive',basis:'modeled',reason:'정답별 비공개 원본을 관리한다.',entity:at(2),owner:at(3),keeper:at(4),access:at(5)}
+    const run=changes=>decide(packet,{[key]:{...answer,...changes}},'pass','')
+    assert.equal(run({}).decision,'pass')
+    for(const change of [{owner:undefined},{keeper:at(2)},{entity:at(6)},{access:at(1)}])
+        assert.equal(run(change).decision,'blocked')
+    model.Entities=[]
+    assert.equal(run({}).decision,'blocked')
+    const absent=run({basis:'omitted'})
+    assert.equal(absent.decision,'changes')
+    assert.match(absent.findings[0],/Answer/)
+})
+
 test('a missing subject requires implementation even when the name no longer mentions it',()=>{
     const key='contract#requirement#0'
     const clause='방장의 이름을 표시한다.'

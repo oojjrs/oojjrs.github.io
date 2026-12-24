@@ -30,9 +30,38 @@ function cited(data,proof){
 }
 
 function located(data,proof){
+    if(!proof?.file)return false
     if(cited(data,proof))return true
     const change=data.origins?.files?.find(f=>f.file===proof.file)
     return Number.isInteger(proof.line)&&proof.line>0&&change?.ranges.some(([first,last])=>first<=proof.line&&proof.line<=last)
+}
+
+function secretResult(data,item,answer){
+    if(answer.basis==='omitted'||answer.result==='finding')return 'finding'
+    if(answer.result!=='false_positive')return 'unresolved'
+    if(answer.basis==='unrelated')return located(data,answer.proof)?'false_positive':'unresolved'
+    if(answer.basis!=='modeled')return 'unresolved'
+    for(const [part,sites] of [['entity',item.Entities],['keeper',item.Keepers],['access',item.Access]]){
+        const proof=answer[part]
+        if(!located(data,proof))return 'unresolved'
+        if(!sites.some(s=>s.File===proof.file&&s.Line===proof.line))return 'unresolved'
+    }
+    return located(data,answer.owner)?'false_positive':'unresolved'
+}
+
+function decisionResult(data,answer){
+    if(answer.result==='finding'||['storage','omitted'].includes(answer.basis))return 'finding'
+    if(answer.result!=='false_positive')return 'unresolved'
+    if(answer.basis==='unrelated'){
+        const quote=answer.requirement
+        return typeof quote==='string'&&quote.trim()&&data.requirements?.includes(quote)?'false_positive':'unresolved'
+    }
+    if(!['computed','selected','lookup'].includes(answer.basis)||!located(data,answer.proof))return 'unresolved'
+    const {file,line}=answer.proof
+    const writes=(data.trace?.evidence||data.trace)?.writes||[]
+    if(writes.some(w=>w.File===file&&w.Line===line))return 'unresolved'
+    if(typeof answer.inputs!=='string'||!answer.inputs.trim())return 'unresolved'
+    return 'false_positive'
 }
 
 function requirementResult(data,item,answer){
@@ -97,6 +126,8 @@ function guardResult(data,item,answer){
 
 function classify(data,key,item,answer){
     if(typeof answer.reason!=='string'||!answer.reason.trim())return 'unresolved'
+    if(key.startsWith('contract#secret#'))return secretResult(data,item,answer)
+    if(key.startsWith('contract#decision#'))return decisionResult(data,answer)
     if(key.startsWith('contract#requirement#'))return requirementResult(data,item,answer)
     if(key.startsWith('contract#names#'))return nameResult(data,item,answer)
     if(key.startsWith('contract#fallback#'))return fallbackResult(data,item,answer)
@@ -121,6 +152,12 @@ function classify(data,key,item,answer){
 }
 
 function comment(key,item,reason,answer){
+    if(key.startsWith('contract#secret#'))
+        return '- [P2] '+item.Entity+'의 비공개 원본과 소유·보관 구조를 확인하세요 — '+item.File+':'+item.Line+'\n  '+reason
+    if(key.startsWith('contract#decision#')){
+        const site=answer.proof?.file&&answer.proof?.line?' — '+answer.proof.file+':'+answer.proof.line:''
+        return '- [P2] 값 결정 경로가 빠졌습니다'+site+'\n  '+item.clause+' — '+reason
+    }
     if(key.startsWith('contract#requirement#')){
         const subjects=Object.entries(answer.subjects)
         const [quote,proof]=subjects.find(([,s])=>s.basis==='omitted')||subjects[0]
@@ -151,13 +188,15 @@ function comment(key,item,reason,answer){
 function enforce(data,resolutions,findings,deferred){
     prefabs.enforce(data,resolutions,findings,deferred,cited)
     for(const [key,item] of Object.entries(data.required)){
-        if(!/^contract#(parse|screen|guard|fallback|names|requirement)#/.test(key))continue
+        if(!/^contract#(parse|screen|guard|fallback|names|requirement|secret|decision)#/.test(key))continue
         const answer=resolutions[key]||{}
         const result=classify(data,key,item,answer)
         const reason=typeof answer.reason==='string'&&answer.reason.trim()||'근거 누락'
         resolutions[key]={...answer,result,reason}
         if(result==='unresolved'){
-            if(key.startsWith('contract#requirement#'))deferred.add(key+' 요구한 대상·동작과 실제 구현의 연결 확인 필요 — '+item.clause)
+            if(key.startsWith('contract#secret#'))deferred.add(key+' '+item.Name+'의 소유 엔터티·보관·접근 경로 확인 필요')
+            else if(key.startsWith('contract#decision#'))deferred.add(key+' 결과 저장과 별개로 어떤 입력에서 값을 정하는지 확인 필요 — '+item.clause)
+            else if(key.startsWith('contract#requirement#'))deferred.add(key+' 요구한 대상·동작과 실제 구현의 연결 확인 필요 — '+item.clause)
             else if(key.startsWith('contract#names#'))deferred.add(key+' '+item.File+' '+item.Owner+' 이름의 토큰별 근거 확인 필요')
             else if(key.startsWith('contract#fallback#'))deferred.add(key+' '+item.File+':'+item.Line+' 부재와 기본값을 구분할 필요가 없는 근거 또는 구별 방법 확인 필요')
             else deferred.add(key+' '+item.File+' 입력 보장·예외 처리 또는 적용 제외 근거 확인 필요')
@@ -173,6 +212,10 @@ function enforce(data,resolutions,findings,deferred){
 
 const instructions=[
     prefabs.instructions,
+    'For every requested decision, trace back from the write to where the responsible party first produces the value. Check ALL requirement clauses, including ones without an extracted decision. Resolve each contract#decision# independently. A requirement to decide, determine, choose or compute is distinct from accepting or storing an already decided argument. Replacing a property, counting instances, packaging fields, constructors, comparisons, notification and the namespace of a setter do not determine the inputs. Inspect contract#intent#decision.writes and real callers. An absent choice policy never converts a decision request into storage. A missing implementation is actionable even when a policy must be clarified. Do not invent that policy or insist the setter itself decide.',
+    'For contract#decision# include basis "computed", "selected" or "lookup" with inputs (specific inputs and rule in Korean) and proof:{file,line} at the computation, authoritative selection or lookup. Follow upstream producers outside the diff when present. A direct parameter write is never proof. If the only path accepts a finished value use basis "storage", if the producer is absent use "omitted", result finding, proof at the nearest changed site and a separate native finding with [contract#decision#N]. Mark the missing action in the corresponding requirement too. Use "unrelated" only for a false verb match or an explicitly supplied choice, quoting the exact requirement in requirement. Use "unknown" and unresolved for inaccessible evidence.',
+    'For EVERY contract#secret# use pattern.29 for first-party server-private source data across projects. Resolve XSecret → X.Secret → XKeeper managing X → Hub.Keeper.X. Check the actual types, access, update, lifecycle and limited disclosure. Entities, Keepers and Access are source candidates, not proof by name. A parent property named X with type XSecret is NOT an X entity. A wrapper or setter cannot replace a Keeper. Check the existing project even for a singleton. No unrelated framework, persistence, sharing or special ID scheme is required.',
+    'If a required link is absent use basis "omitted", result finding and a distinct native finding with [contract#secret#N] naming each missing type or relationship, consequence and correction. Keep it separate from the decision finding. For a complete model use basis "modeled" with entity, owner, keeper, access each {file,line} at the X declaration, X.Secret member, XKeeper declaration and Hub.Keeper.X access respectively. Use read_source for unchanged files. Only for a demonstrated unrelated use of the suffix use "unrelated" with proof:{file,line} and reason. Unknown evidence requires unresolved. Use project-relative files and actual line numbers for all proofs.',
     'Before judging any spelling, reconstruct the requested operations from requirements alone. For EVERY contract#requirement# key, read the clause in context. Cover each domain subject, its owner, related object and requested action even if no token or declaration mentions them. Look for the actual producer, lookup, ownership or binding through to the effect. Could unrelated data be supplied unchanged without the required subject ever existing? A single instance still needs that relationship. A naked identifier, a generic payload, a setter accepting an already computed result, and echoes in new code cannot by themselves prove it. Do not posit unseen callers.',
     'In each such resolution include subjects keyed by exact nonempty substrings of its clause, each {"basis":"connected"|"value"|"omitted"|"unknown","file":"project-relative path","line":integer,"why":"Korean explanation of required operation and actual link or gap"}. Cite the implementation or nearest changed site for a gap. Use connected for a demonstrated relation including existing types, derived roles or lookups. Use value only for independently complete values or projections with an established source. No class per noun. For purely procedural review instructions without any product obligation only, omit subjects and use basis "scope" with reason. Use unknown and unresolved for inaccessible evidence.',
     'A required subject, relation or operation absent from the available implementation is omitted and a finding, even if all current names are simple and internally consistent. Identify each missing subject explicitly, the consequence, and the prerequisite to implement or clarify before proceeding. Never offer a rename as its fix. Include [contract#requirement#N] with the actual index in the native finding. Combine markers for one defect. A clause can pass as false_positive only if all its obligations are supported.',

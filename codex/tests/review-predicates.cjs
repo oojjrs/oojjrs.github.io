@@ -28,6 +28,35 @@ function noCache(root,result){
     assert.equal(fs.existsSync(path.join(root,'trace-cache.sqlite')),false)
 }
 
+test('private entity candidates are type declarations and direct writes are separate from calculation',t=>{
+    const {result}=scenario(t,`
+class AnswerSecret { public int Number { get; set; } }
+class Answer { public AnswerSecret Secret { get; set; } }
+class AnswerKeeper { public Answer Get(int id) => null; }
+static class Hub {
+    public static class Keeper {
+        public static AnswerKeeper Answer { get; } = new();
+    }
+}
+record PrizeSecret(int Quantity);
+class Round {
+    public PrizeSecret Prize { get; private set; }
+    public void Store(PrizeSecret prize) { Prize = prize; }
+    public void Compute(int value) { Prize = new PrizeSecret(value + 1); }
+}
+`)
+    const {secretModels,writes}=result.evidence
+    const answer=secretModels.find(m=>m.Name==='AnswerSecret')
+    assert.deepEqual(answer.Entities,[{File:'Entry.cs',Line:3}])
+    assert.equal(answer.Keepers[0].Line,4)
+    assert.equal(answer.Access[0].Line,7)
+    const prize=secretModels.find(m=>m.Name==='PrizeSecret')
+    assert.equal(prize.Entity,'Prize')
+    assert.deepEqual(prize.Entities,[])
+    assert.deepEqual(prize.Keepers,[])
+    assert.deepEqual(writes.map(w=>[w.Owner,w.Target,w.Input,w.Line]),[['Round','Prize','prize',13]])
+})
+
 test('review facts bind enum conversions and direct presentation to the actual symbols',t=>{
     const {result}=scenario(t,`
 using System;

@@ -12,6 +12,43 @@ public sealed partial class Program
 
     private sealed record NamedDeclaration(string File, int Line, string Owner, string Name);
 
+    private sealed record SourceSite(string File, int Line);
+
+    private sealed record SecretModel(string File, int Line, string Name, string Entity, SourceSite[] Entities, SourceSite[] Keepers, SourceSite[] Access);
+
+    private sealed record ParameterWrite(string File, int Line, string Owner, string Target, string Input, string? Type);
+
+    private static IEnumerable<SecretModel> SecretModels(Input input, List<TypeDeclarationSyntax> types, Dictionary<string, List<SyntaxNode>> names)
+    {
+        foreach (var secret in types.Where(t => t.Identifier.ValueText.EndsWith("Secret", StringComparison.Ordinal) && t.Identifier.ValueText.Length > 6))
+        {
+            var name = secret.Identifier.ValueText;
+            var entity = name[..^6];
+            var keeper = entity + "Keeper";
+            bool Changed(SyntaxNode node) => input.Targets.TryGetValue(node.SyntaxTree.FilePath, out var ranges) && IsChanged(node, ranges);
+            bool Referenced(string token) => names.TryGetValue(token, out var uses) && uses.Any(Changed);
+            if (!Changed(secret) && !Referenced(name) && !Referenced(keeper) && !input.Targets.Keys.Select(Path.GetFileNameWithoutExtension).Any(stem => stem == name || stem == entity || stem == keeper))
+                continue;
+
+            SourceSite Site(SyntaxNode node) => new(node.SyntaxTree.FilePath, GetLine(node));
+            SourceSite[] Candidates(string token) => types.Where(t => t.Identifier.ValueText == token).Select(Site).ToArray();
+            var access = types.Where(t => t.Identifier.ValueText == "Keeper" && t.Parent is TypeDeclarationSyntax { Identifier.ValueText: "Hub" })
+                .SelectMany(t => t.Members.OfType<PropertyDeclarationSyntax>()).Where(p => p.Identifier.ValueText == entity).Select(Site).ToArray();
+            yield return new(secret.SyntaxTree.FilePath, GetLine(secret), name, entity, Candidates(entity), Candidates(keeper), access);
+        }
+    }
+
+    private static ParameterWrite? ForwardedValue(AssignmentExpressionSyntax assignment, SemanticModel model)
+    {
+        if (assignment.OperatorToken.Text != "=" || assignment.Right is not IdentifierNameSyntax input || model.GetSymbolInfo(input).Symbol is not IParameterSymbol parameter)
+            return null;
+        var member = model.GetSymbolInfo(assignment.Left).Symbol;
+        if (member is not (IPropertySymbol or IFieldSymbol))
+            return null;
+
+        return new(assignment.SyntaxTree.FilePath, GetLine(assignment), member.ContainingType.Name, member.Name, parameter.Name, parameter.Type.Name);
+    }
+
     private static NamedDeclaration? ChangedName(SyntaxNode node, int[][] ranges)
     {
         var identifier = node switch
