@@ -15,7 +15,7 @@ const managed=path.resolve(__dirname,'../../.oojjrs-style-review',require('./Sty
 const home=process.env.STYLE_REVIEW_HOME||(fs.existsSync(managed)?managed:'H:/StyleReview')
 const ensure=(ok,msg)=>{if(!ok)throw Error(msg)}
 const text=x=>typeof x==='string'&&x.trim().length>0
-const usage='start ID SCOPE FILE... | add ID FILE... | review ID "REQUIREMENTS AND INTENT" | decide ID | show ID | feedback < JSON | publish'
+const usage='start ID SCOPE [--requirements "INTENT"] FILE... | add ID [--requirements "INTENT"] FILE... | review ID "REQUIREMENTS AND INTENT" | decide ID | show ID | feedback < JSON | publish'
 if(require.main!==module){
     module.exports={verdict}
     return
@@ -290,6 +290,9 @@ function main(){
     for(let d=dir;d!==root;d=path.dirname(d))if(fs.existsSync(d))ensure(fs.realpathSync(d)===d,'Linked review folder')
     const start=action==='start'
     if(start||action==='review')ensure(fs.existsSync(path.join(home,'review.cjs')),'StyleReview is missing. Run the full skill installer with private repository access.')
+    const index=start?1:0
+    if((start||action==='add')&&args[index]==='--requirements')
+        ensure(args.length>=index+3&&text(args[index+1]),usage)
     if(start){
         ensure(!fs.existsSync(dir)&&args.length>=2&&/^[a-z0-9_.,/-]+$/i.test(args[0]),usage)
         fs.mkdirSync(path.join(dir,'base'),{recursive:true})
@@ -305,6 +308,10 @@ function execute(start){
     if(start)ensure(!fs.existsSync(state),'Task already exists')
     const job=start?{scope:args.shift(),files:[]}:read(state)
     if(start||action==='add'){
+        if(args[0]==='--requirements'){
+            job.intent=args[1].trim()
+            args.splice(0,2)
+        }
         ensure(args.length,usage)
         for(const file of args.map(safe)){
             ensure(!job.files.includes(file),'Already captured '+file)
@@ -314,18 +321,21 @@ function execute(start){
         const project=identify(job.files)
         if(job.project)ensure(project.repo===job.project.repo&&project.root===job.project.root,'Project identity changed since start')
         const examples=analogues(job.files,job.scope,undefined,project)
-        const focus=job.files.some(f=>/\.cs$/i.test(f))?design.focus(job.files,examples,guidance(job.files,job.scope.split(','),project)):undefined
+        const focus=job.files.some(f=>/\.cs$/i.test(f))?design.focus(job.files,examples,guidance(job.files,job.scope.split(','),project),job.intent):undefined
         const {responsibilities,prefabs}=traceCalls.plan(cache,root,dir,job.files,project.root)
         if(prefabs)save(path.join(dir,'prefabs.json'),prefabs)
         save(path.join(dir,'responsibilities.json'),responsibilities)
         save(state,{...job,project,status:'editing'})
-        console.error('Next: review '+id+' "REQUIREMENTS AND INTENT" (automatically runs Codex and decide)')
+        console.error('Next: review '+id+(job.intent?'':' "REQUIREMENTS AND INTENT"')+' (automatically runs Codex and decide)')
         save(path.join(dir,'examples.json'),examples)
         if(focus)save(path.join(dir,'focus.json'),focus)
-        return {status:'editing',project,focus,responsibilities,prefabs,beforeEditing:(prefabs?'prefabs.bindings의 저장 필드명과 참조를 보존하고 routes의 기존 콜백과 갱신 경로를 먼저 확인한다. 같은 입력을 이미 처리하는 컴포넌트에 위임한다. checks의 중복 호출과 필드 이전 여부를 확인한다. ':'')+(focus?.names?'focus.names의 파일 이름과 작성할 선언의 토큰을 실제 코드 구조에 대응시켜 보고 근거 없는 경계를 먼저 정리한다. ':'')+(focus?.compare.typeFiles?'구현 전에 최상위 타입별 파일과 속성 이름을 정하고 멤버 순서를 확인한다. 추가 파일은 작성 전에 add로 등록한다. ':'')+'코딩 전에 focus가 있으면 현재 확정 규칙과 발췌 지침을 먼저 읽는다. excludedTopics와 notEvidenceFor에 해당하는 구현 방식은 따라 하지 않는다. focus.compare에서 구현할 동작에 맞는 항목을 골라 변경 전후의 값, 성공과 실패 경로를 먼저 정하고 실제 사례와 대조한다. 해당하지 않는 기능을 추가하지 않는다. 과거 사례와 현행 규칙이 다르면 적용 범위를 확인하고 현행 규칙을 우선한다. 이어서 responsibilities의 후보와 실제 호출부 원문에서 어떤 클래스가 상태 변경과 그에 따른 처리를 이미 맡고 있는지 확인한다. 이름은 단서이며 다른 클래스가 맡은 일은 그 클래스에 위임한다. 별도 책임이 필요한 근거가 없으면 같은 상태와 처리를 추가하지 않는다. oojjrs의 기존 유사 구현을 examples와 design에서 찾아 implementation.code 본문을 먼저 읽는다. implementationId는 같은 결과의 해당 id 본문을 가리킨다. 이름과 반환 계약뿐 아니라 실제로 누가 요청을 넘기고 처리하는지, 큐를 비우는 시점과 응답을 묶어 보내는 위치까지 대조한다. partial이면 보이지 않는 동작은 추정하지 않는다. comparison의 반복 패턴과 차이를 항목별로 확인하고, contractChecks는 실제 호출부와 값이 준비되는 시점으로 판단한다. T는 해당 대상이다. 본문에서 주석과 문자열 등은 가렸으며 sketch는 요약이다. 확정 원칙과 현재 계약을 우선하고 notEvidenceFor는 해당 원칙의 근거에서 제외한다. 새 패턴이 필요하거나 판단이 불분명하면 후보와 이유를 먼저 묻는다.',examples}
+        return {status:'editing',project,focus,responsibilities,prefabs,beforeEditing:(prefabs?'prefabs.bindings의 저장 필드명과 참조를 보존하고 routes의 기존 콜백과 갱신 경로를 먼저 확인한다. 같은 입력을 이미 처리하는 컴포넌트에 위임한다. checks의 중복 호출과 필드 이전 여부를 확인한다. ':'')+(focus?.names?(focus.requirements.length?'focus.requirements를 요청 원문과 대조한다. ':'요청 원문을 기능별로 나눈다. start·add에서 파일 앞에 --requirements "요청 원문"을 주면 검토까지 이어진다. ')+'focus.compare.requirementLayers에 따라 필요한 대상과 관계를 먼저 확인하고 누락된 구현을 이름 변경으로 대체하지 않는다. 그 뒤 focus.names의 각 토큰을 실제 구조와 대조한다. ':'')+(focus?.compare.typeFiles?'구현 전에 최상위 타입별 파일과 속성 이름을 정하고 멤버 순서를 확인한다. 추가 파일은 작성 전에 add로 등록한다. ':'')+'코딩 전에 focus가 있으면 현재 확정 규칙과 발췌 지침을 먼저 읽는다. excludedTopics와 notEvidenceFor에 해당하는 구현 방식은 따라 하지 않는다. focus.compare에서 구현할 동작에 맞는 항목을 골라 변경 전후의 값, 성공과 실패 경로를 먼저 정하고 실제 사례와 대조한다. 해당하지 않는 기능을 추가하지 않는다. 과거 사례와 현행 규칙이 다르면 적용 범위를 확인하고 현행 규칙을 우선한다. 이어서 responsibilities의 후보와 실제 호출부 원문에서 어떤 클래스가 상태 변경과 그에 따른 처리를 이미 맡고 있는지 확인한다. 이름은 단서이며 다른 클래스가 맡은 일은 그 클래스에 위임한다. 별도 책임이 필요한 근거가 없으면 같은 상태와 처리를 추가하지 않는다. oojjrs의 기존 유사 구현을 examples와 design에서 찾아 implementation.code 본문을 먼저 읽는다. implementationId는 같은 결과의 해당 id 본문을 가리킨다. 이름과 반환 계약뿐 아니라 실제로 누가 요청을 넘기고 처리하는지, 큐를 비우는 시점과 응답을 묶어 보내는 위치까지 대조한다. partial이면 보이지 않는 동작은 추정하지 않는다. comparison의 반복 패턴과 차이를 항목별로 확인하고, contractChecks는 실제 호출부와 값이 준비되는 시점으로 판단한다. T는 해당 대상이다. 본문에서 주석과 문자열 등은 가렸으며 sketch는 요약이다. 확정 원칙과 현재 계약을 우선하고 notEvidenceFor는 해당 원칙의 근거에서 제외한다. 새 패턴이 필요하거나 판단이 불분명하면 후보와 이유를 먼저 묻는다.',examples}
     }
     if(action==='review'){
-        if(args.length)job.requirements=args.join(' ').trim()
+        if(args.length){
+            const current=args.join(' ').trim()
+            job.requirements=job.intent&&!current.includes(job.intent)?job.intent+'\n'+current:current
+        }else job.requirements??=job.intent
         ensure(text(job.requirements),usage)
         if(job.last&&job.last.decision!=='pass'){
             job.open??={}

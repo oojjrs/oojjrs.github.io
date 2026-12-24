@@ -63,7 +63,8 @@ function includeContracts(files,studies,guide,topics,units,compare,context){
     if(guide.rules.some(r=>r.topic==='naming.structure')){
         topics.add('naming.structure')
         for(const id of ['cs.22','naming.L5','naming.1','naming.2','naming.3','naming.4','naming.5','naming.L17','naming.L18','naming.L20','naming.L21','naming.L22','naming.L26','naming.L27'])units.add(id)
-        compare.nameLayers='명명 전에 파일과 선언마다 첫 토큰부터 각 토큰이 가리키는 실제 소유·구조·관계·역할과 바로 다음 토큰으로 이어지는 근거를 짚는다. 파일명 분해는 후보일 뿐이다. 요구 문장에 나온 명사, 무관한 다른 영역의 동명 필드, 같은 이름을 복제한 함수·이벤트만으로 독립 계층을 만들지 않는다. 실제 모델에 없는 경계는 제거하고 하나의 개념은 한 토큰으로 둔다. 기존 계약·외부 명칭을 지키고 판단이 갈리면 작명 전에 후보와 이유를 묻는다.'
+        compare.requirementLayers='파일명과 선언을 보기 전에 요구 원문에서 누가 무엇을 대상으로 무슨 일을 하는지 나눈다. 이름에서 사라진 대상도 포함한다. 대상마다 실제 소유자·생성·조회와 값이 연결되는 경로를 찾는다. 그 대상이 없어도 무관한 값을 그대로 넣을 수 있다면 해당 기능이 정말 성립하는지 확인한다. 하나만 다뤄도 대상과의 관계가 필요하다. 기존 타입이나 조회로 성립하는 역할과 자체로 완결된 값에 별도 클래스를 강제하지 않는다. 필요한 연결이 없으면 구현 누락이다. 범위 안에서 먼저 구현하거나 설계·범위가 불명확하면 빠진 전제와 후보를 제시하고 작업 전에 묻는다. 이름을 줄여 기능을 축소하지 않는다.'
+        compare.nameLayers='요구한 기능의 대상과 관계를 확보한 뒤 파일과 선언마다 첫 토큰부터 각 토큰이 가리키는 실제 소유·구조·관계·역할과 바로 다음 토큰으로 이어지는 근거를 짚는다. 파일명 분해는 후보일 뿐이다. 요구 문장에 나온 명사, 무관한 다른 영역의 동명 필드, 같은 이름을 복제한 함수·이벤트만으로 독립 계층을 만들지 않는다. 요구나 기존 계약에서 필요하지 않고 실제 의미도 없는 경계만 이름에서 덜어낸다. 하나의 개념은 한 토큰으로 둔다. 기존 계약·외부 명칭을 지키고 판단이 갈리면 작명 전에 후보와 이유를 묻는다.'
     }
     const matches=pattern=>names.some(name=>pattern.test(name))
     const client=paths.some(f=>!/(^|\/)Server\//i.test(f))
@@ -149,6 +150,7 @@ function focus(files,examples,guide,context){
     if(boundary&&units.has(boundary.id))passages.push(boundary)
     const plan={rules,passages,compare}
     if(compare.nameLayers){
+        plan.requirements=(context||'').split(/\r?\n+|(?<=[.!?。！？])\s+|(?<=고),\s+|,\s+(?=and\b)/i).map(s=>s.trim()).filter(Boolean)
         plan.names=files.filter(f=>/\.cs$/i.test(f)&&!/(^|\/)(?:Packages|Library|Plugins)\//i.test(f))
             .map(file=>({file,tokens:nameTokens(file.split('/').at(-1).slice(0,-3))}))
     }
@@ -158,6 +160,8 @@ function focus(files,examples,guide,context){
 function obligations(plan,trace){
     const items={}
     for(const [topic,check] of Object.entries(plan.compare))items['contract#intent#'+topic]={check}
+    for(const [i,clause] of (plan.requirements||[]).entries())
+        items['contract#requirement#'+i]={clause}
     if(!plan.names)return items
     const files=new Set(plan.names.map(f=>f.file))
     const groups=new Map()

@@ -29,22 +29,37 @@ function cited(data,proof){
     return methods.some(m=>m.File===file&&line>=m.Line&&(line===m.Line||m.Body?.split(/\r?\n/)[line-m.Line]?.trim()))
 }
 
+function located(data,proof){
+    if(cited(data,proof))return true
+    const change=data.origins?.files?.find(f=>f.file===proof.file)
+    return Number.isInteger(proof.line)&&proof.line>0&&change?.ranges.some(([first,last])=>first<=proof.line&&proof.line<=last)
+}
+
+function requirementResult(data,item,answer){
+    const subjects=Object.entries(answer.subjects||{})
+    if(!subjects.length)return answer.basis==='scope'&&answer.result==='false_positive'?'false_positive':'unresolved'
+    let finding=answer.result==='finding'
+    for(const [quote,subject] of subjects){
+        if(!quote.trim()||!item.clause.includes(quote)||typeof subject?.why!=='string'||!subject.why.trim())return 'unresolved'
+        if(!located(data,subject))return 'unresolved'
+        if(subject.basis==='omitted')finding=true
+        else if(!['connected','value'].includes(subject.basis))return 'unresolved'
+    }
+    if(finding)return 'finding'
+    return answer.result==='false_positive'?'false_positive':'unresolved'
+}
+
 function nameResult(data,item,answer){
     let finding=answer.result==='finding'
     for(const token of item.tokens){
         const layer=answer.layers?.[token]
         if(typeof layer?.why!=='string'||!layer.why.trim())return 'unresolved'
-        if(layer.basis==='missing'){
+        if(['extra','omitted'].includes(layer.basis)){
             finding=true
             continue
         }
         if(!['structure','role','relation','fixed'].includes(layer.basis))return 'unresolved'
-        const file=layer.file||item.File
-        const line=layer.line
-        if(!Number.isInteger(line)||line<1)return 'unresolved'
-        if(cited(data,{file,line}))continue
-        const change=data.origins?.files?.find(f=>f.file===file)
-        if(!change?.ranges.some(([first,last])=>first<=line&&line<=last))return 'unresolved'
+        if(!located(data,{file:layer.file||item.File,line:layer.line}))return 'unresolved'
     }
     if(finding)return 'finding'
     return answer.result==='false_positive'?'false_positive':'unresolved'
@@ -82,6 +97,7 @@ function guardResult(data,item,answer){
 
 function classify(data,key,item,answer){
     if(typeof answer.reason!=='string'||!answer.reason.trim())return 'unresolved'
+    if(key.startsWith('contract#requirement#'))return requirementResult(data,item,answer)
     if(key.startsWith('contract#names#'))return nameResult(data,item,answer)
     if(key.startsWith('contract#fallback#'))return fallbackResult(data,item,answer)
     if(key.startsWith('contract#guard#'))return guardResult(data,item,answer)
@@ -104,7 +120,14 @@ function classify(data,key,item,answer){
     return 'unresolved'
 }
 
-function comment(key,item,reason){
+function comment(key,item,reason,answer){
+    if(key.startsWith('contract#requirement#')){
+        const subjects=Object.entries(answer.subjects)
+        const [quote,proof]=subjects.find(([,s])=>s.basis==='omitted')||subjects[0]
+        return '- [P2] 요구한 기능의 구현을 확인하세요 — '+proof.file+':'+proof.line+'\n  '+quote+' — '+proof.why+' '+reason
+    }
+    if(key.startsWith('contract#names#')&&Object.values(answer.layers).some(l=>l.basis==='omitted'))
+        return '- [P2] 이름을 줄이기 전에 필요한 대상과 연결을 구현하세요 — '+item.File+':'+item.Line+'\n  '+reason
     if(key.startsWith('contract#names#'))
         return '- [P3] 이름의 각 계층을 실제 구조와 맞추세요 — '+item.File+':'+item.Line+'\n  '+reason
     if(key.startsWith('contract#fallback#'))
@@ -128,13 +151,14 @@ function comment(key,item,reason){
 function enforce(data,resolutions,findings,deferred){
     prefabs.enforce(data,resolutions,findings,deferred,cited)
     for(const [key,item] of Object.entries(data.required)){
-        if(!/^contract#(parse|screen|guard|fallback|names)#/.test(key))continue
+        if(!/^contract#(parse|screen|guard|fallback|names|requirement)#/.test(key))continue
         const answer=resolutions[key]||{}
         const result=classify(data,key,item,answer)
         const reason=typeof answer.reason==='string'&&answer.reason.trim()||'근거 누락'
         resolutions[key]={...answer,result,reason}
         if(result==='unresolved'){
-            if(key.startsWith('contract#names#'))deferred.add(key+' '+item.File+' '+item.Owner+' 이름의 토큰별 근거 확인 필요')
+            if(key.startsWith('contract#requirement#'))deferred.add(key+' 요구한 대상·동작과 실제 구현의 연결 확인 필요 — '+item.clause)
+            else if(key.startsWith('contract#names#'))deferred.add(key+' '+item.File+' '+item.Owner+' 이름의 토큰별 근거 확인 필요')
             else if(key.startsWith('contract#fallback#'))deferred.add(key+' '+item.File+':'+item.Line+' 부재와 기본값을 구분할 필요가 없는 근거 또는 구별 방법 확인 필요')
             else deferred.add(key+' '+item.File+' 입력 보장·예외 처리 또는 적용 제외 근거 확인 필요')
             continue
@@ -142,16 +166,19 @@ function enforce(data,resolutions,findings,deferred){
         if(result!=='finding')continue
         const mark='['+key+']'
         const i=findings.findIndex(f=>f.includes(mark))
-        if(i<0)findings.push(comment(key,item,reason))
+        if(i<0)findings.push(comment(key,item,reason,answer))
         else findings[i]=findings[i].replace(mark,'').replace(/^(- \[P[0-3]\]) +/,'$1 ').trimEnd()
     }
 }
 
 const instructions=[
     prefabs.instructions,
-    'For EVERY contract#names# key, even on changes, check every [line,identifier] under this owner. Include layers in that resolution: an object keyed by EVERY exact token in tokens. Each value is {"basis":"structure"|"role"|"relation"|"fixed"|"missing"|"unknown","line":integer,"why":"short Korean explanation"}. Cite the actual code line, adding file for another project-relative source. Missing or unknown needs why but no line. Explain each adjacent boundary, including the first pair, in the resolution reason. Check all occurrences even for a reused token.',
+    'Before judging any spelling, reconstruct the requested operations from requirements alone. For EVERY contract#requirement# key, read the clause in context. Cover each domain subject, its owner, related object and requested action even if no token or declaration mentions them. Look for the actual producer, lookup, ownership or binding through to the effect. Could unrelated data be supplied unchanged without the required subject ever existing? A single instance still needs that relationship. A naked identifier, a generic payload, a setter accepting an already computed result, and echoes in new code cannot by themselves prove it. Do not posit unseen callers.',
+    'In each such resolution include subjects keyed by exact nonempty substrings of its clause, each {"basis":"connected"|"value"|"omitted"|"unknown","file":"project-relative path","line":integer,"why":"Korean explanation of required operation and actual link or gap"}. Cite the implementation or nearest changed site for a gap. Use connected for a demonstrated relation including existing types, derived roles or lookups. Use value only for independently complete values or projections with an established source. No class per noun. For purely procedural review instructions without any product obligation only, omit subjects and use basis "scope" with reason. Use unknown and unresolved for inaccessible evidence.',
+    'A required subject, relation or operation absent from the available implementation is omitted and a finding, even if all current names are simple and internally consistent. Identify each missing subject explicitly, the consequence, and the prerequisite to implement or clarify before proceeding. Never offer a rename as its fix. Include [contract#requirement#N] with the actual index in the native finding. Combine markers for one defect. A clause can pass as false_positive only if all its obligations are supported.',
+    'For EVERY contract#names# key, even on changes, check every [line,identifier] under this owner. Include layers in that resolution: an object keyed by EVERY exact token in tokens. Each value is {"basis":"structure"|"role"|"relation"|"fixed"|"extra"|"omitted"|"unknown","line":integer,"why":"short Korean explanation"}. Cite the actual code line, adding file for another project-relative source. Extra, omitted or unknown needs why but no line. Explain each adjacent boundary, including the first pair, in the resolution reason. Check all occurrences even for a reused token.',
     'Read tokens as candidate semantic layers, not a dictionary. For each leading or intermediate domain noun point to a real connected owner, typed object, data model or implemented responsibility independently identifiable from the proposed spelling. Remove the noun mentally: what distinct code relationship would disappear? A generic payload and the task wording alone do not establish a domain object. Same-task echoes across a type, property, event and setter, similar historical suffixes and unrelated same-spelled fields elsewhere are not evidence. Trace any claimed connection. A real role, operation, naming convention or language-required repetition can be shown by behavior or an existing contract. Do not require a separate class per token.',
-    'Use fixed for an external or established binding or an excluded infrastructure declaration, citing the constraint. For unsupported boundaries use missing, result finding and a native finding identifying the precise token pair and declaration. Include [contract#names#N] with its actual index. Combine sites sharing the same naming defect in one finding with all relevant markers. Do not create a new model to justify a spelling or force a mechanical rename. Use unknown and unresolved only for concrete unavailable evidence. A group passes as false_positive only if every token and boundary is grounded.',
+    'Use fixed for an external or established binding or an excluded infrastructure declaration, citing the constraint. Cross-check each unsupported boundary against the requirement results. Use omitted if the required implementation is missing. Use extra only if the boundary has no purpose in either the requirements or the actual design. Both require result finding and a native finding identifying the declaration. Include [contract#names#N] with its actual index. Combine sites sharing the same naming defect in one finding with all relevant markers. Remove only extra wording. Do not invent a model just to justify a spelling. Use unknown and unresolved only for concrete unavailable evidence. A group passes as false_positive only if every token and boundary is grounded.',
     'For EVERY contract#fallback# key supply result, basis and a Korean reason. Compare absence with a present value equal to the substitute. Trace both results to the consumer of this particular return, stored value or notification. A read-only projection can erase the distinction. Retaining the source elsewhere, an optional independent getter, a non-nullable return type, a missing caller, or a new caller in this task cannot justify merging the states.',
     'If the change merges these states without independent support use basis "unsupported", or "conflict" if consumers require a distinction. Return finding and include [contract#fallback#N] with its actual index in the corresponding native finding. Recommend preserving absence until the intended behavior is established. Do not invent a different substitute. When specific necessary evidence is inaccessible, use unresolved with basis "unknown". Check equivalent forms beyond the listed sites too.',
     'An exemption needs false_positive and basis "requirement" with requirement quoting the exact words that authorize this equivalence, or "existing" with proof:{file,line} citing the pre-task contract or use that demonstrates it. If the expression does not substitute a value for absence or the result itself preserves the distinction, use "distinct" with proof:{file,line} identifying how. Explain both cases. Do not flag an established default merely for its syntax.',

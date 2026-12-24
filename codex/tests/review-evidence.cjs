@@ -151,7 +151,34 @@ test('merging a missing value requires a specification or a pre-task contract',(
     assert.equal(run({basis:'distinct',proof}),'pass')
 })
 
-test('semantic review needs the first layer too and cannot dismiss missing tokens',()=>{
+test('a missing subject requires implementation even when the name no longer mentions it',()=>{
+    const key='contract#requirement#0'
+    const clause='방장의 이름을 표시한다.'
+    const packet={required:{[key]:{clause}},origins:{files:[{file:'Room.cs',ranges:[[2,3]]}]}}
+    const run=subjects=>decide(packet,{[key]:{result:'false_positive',reason:'표시 경로 확인',subjects}},'pass','')
+    const host={basis:'omitted',file:'Room.cs',line:2,why:'임의로 받은 문자열을 방장과 연결할 수 없다.'}
+    const gap=run({'방장':host})
+    assert.equal(gap.decision,'changes')
+    assert.match(gap.findings[0],/Room.cs:2/)
+    assert.match(gap.findings[0],/방장/)
+    assert.equal(run({}).decision,'blocked')
+    assert.equal(run({'다른 대상':host}).decision,'blocked')
+    assert.equal(run({'방장':{...host,basis:'unknown'}}).decision,'blocked')
+    assert.equal(run({'방장':{...host,basis:'connected',line:4}}).decision,'blocked')
+})
+
+test('a role resolved through an existing type and a display value need no new type',()=>{
+    const key='contract#requirement#0'
+    const packet={required:{[key]:{clause:'방장의 이름을 표시한다.'}},sources:[{file:'Room.cs',source:'Player Host => Find(HostId);\nstring Name => Host.Nickname;'}]}
+    const subjects={
+        '방장':{basis:'connected',file:'Room.cs',line:1,why:'방장 ID로 플레이어 조회'},
+        '이름':{basis:'value',file:'Room.cs',line:2,why:'조회한 플레이어의 닉네임'}
+    }
+    const answer={result:'false_positive',reason:'실제 플레이어에서 표시값 조회',subjects}
+    assert.equal(decide(packet,{[key]:answer},'pass','').decision,'pass')
+})
+
+test('semantic review needs the first layer too and distinguishes extra wording from omitted implementation',()=>{
     const key='contract#names#0'
     const group={File:'Client.cs',Owner:'Panel',Line:1,tokens:['Skin','Preview'],names:[[1,'SkinPreview']]}
     const packet={required:{[key]:group},sources:[{file:'Client.cs',source:'SkinPreview Value;'}]}
@@ -159,7 +186,10 @@ test('semantic review needs the first layer too and cannot dismiss missing token
     const Preview={basis:'role',line:1,why:'preview'}
     assert.equal(run({Preview}).decision,'blocked')
     assert.equal(run({Preview,Skin:{basis:'structure',line:10,why:'no such line'}}).decision,'blocked')
-    const rejected=run({Preview,Skin:{basis:'missing',why:'only the proposed spelling'}})
+    const omitted=run({Preview,Skin:{basis:'omitted',why:'required subject has no connection'}})
+    assert.equal(omitted.decision,'changes')
+    assert.match(omitted.findings[0],/구현/)
+    const rejected=run({Preview,Skin:{basis:'extra',why:'only the proposed spelling'}})
     assert.equal(rejected.decision,'changes')
     assert.equal(rejected.findings.length,1)
     assert.equal(rejected.resolutions[key].result,'finding')

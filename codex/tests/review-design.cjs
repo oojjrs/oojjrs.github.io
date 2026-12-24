@@ -190,6 +190,20 @@ test('guard decisions start with actual boundaries and stay mandatory without ex
     assert.deepEqual(design.focus(['Assets/Plugins/Vendor.cs'],[],guide).compare,{})
 })
 
+test('requested relations survive absent identifiers and missing declaration traces',()=>{
+    const guide={scope:'code/csharp',rules:[{topic:'naming.structure'}],passages:[]}
+    const files=['Client/Status.cs']
+    const task='방장을 조회하고, 방장의 이름을 표시한다. 대기 시간은 1.5초다.\n기존 SDK는 유지한다.'
+    const plan=design.focus(files,[],guide,task)
+    assert.ok(design.focus(files,[],guide).compare.requirementLayers)
+    assert.deepEqual(plan.requirements,['방장을 조회하고','방장의 이름을 표시한다.','대기 시간은 1.5초다.','기존 SDK는 유지한다.'])
+    const required=design.obligations(plan)
+    assert.equal(required['contract#requirement#0'].clause,'방장을 조회하고')
+    assert.equal(required['contract#requirement#1'].clause,'방장의 이름을 표시한다.')
+    assert.equal(required['contract#names#0'],undefined)
+    assert.deepEqual(design.obligations(design.focus(['Plugins/Status.cs'],[],guide,task)),{})
+})
+
 test('semantic layers follow active first-party names from file planning to fresh and cached declarations',()=>{
     const guide={scope:'code/csharp',rules:[{event:-32,topic:'naming.structure'}],passages:[{id:'cs.22'},{id:'naming.1'}]}
     const File='Client/Hub.ProfileView.cs'
