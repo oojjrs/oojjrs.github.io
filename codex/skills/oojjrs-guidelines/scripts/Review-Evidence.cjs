@@ -7,7 +7,7 @@ function checks(trace){
     for(const [i,fact] of (graph?.conversions||[]).entries())
         result['contract#parse#'+i]=fact
     for(const [i,fact] of (graph?.guards||[]).entries())
-        result['contract#guard#'+i]=fact
+        result[(fact.Kind==='fallback'?'contract#fallback#':'contract#guard#')+i]=fact
     const groups=new Map()
     for(const fact of graph?.presentation||[]){
         const type=fact.Target.startsWith('Hub.Ui.Panel.')?'panel':'dialog'
@@ -29,6 +29,23 @@ function cited(data,proof){
     return methods.some(m=>m.File===file&&line>=m.Line&&(line===m.Line||m.Body?.split(/\r?\n/)[line-m.Line]?.trim()))
 }
 
+function fallbackResult(data,item,answer){
+    if(answer.result==='finding'||['unsupported','conflict'].includes(answer.basis))return 'finding'
+    if(answer.result!=='false_positive')return 'unresolved'
+    if(answer.basis==='requirement'){
+        const quote=answer.requirement
+        return typeof quote==='string'&&quote.trim()&&data.requirements?.includes(quote)?'false_positive':'unresolved'
+    }
+    if(!cited(data,answer.proof))return 'unresolved'
+    if(answer.basis==='distinct')return 'false_positive'
+    if(answer.basis!=='existing')return 'unresolved'
+    const {file,line}=answer.proof
+    if(file===item.File&&(line===item.Line||line===item.Declaration))return 'unresolved'
+    const change=data.origins?.files?.find(f=>f.file===file)
+    if(change&&(change.kind!=='modified'||change.ranges.some(([first,last])=>first<=line&&line<=last)))return 'unresolved'
+    return 'false_positive'
+}
+
 function guardResult(data,item,answer){
     if(['internal','redundant','unsupported'].includes(answer.need))return 'finding'
     if(answer.result==='finding')return 'finding'
@@ -44,6 +61,7 @@ function guardResult(data,item,answer){
 
 function classify(data,key,item,answer){
     if(typeof answer.reason!=='string'||!answer.reason.trim())return 'unresolved'
+    if(key.startsWith('contract#fallback#'))return fallbackResult(data,item,answer)
     if(key.startsWith('contract#guard#'))return guardResult(data,item,answer)
     if(answer.result==='pre_existing'&&cited(data,answer.proof)){
         const change=data.origins?.files?.find(f=>f.file===item.File)
@@ -65,6 +83,8 @@ function classify(data,key,item,answer){
 }
 
 function comment(key,item,reason){
+    if(key.startsWith('contract#fallback#'))
+        return '- [P3] 값이 없을 때 기본값을 반환해도 되는지 확인하세요 — '+item.File+':'+item.Line+'\n  '+reason
     if(key.startsWith('contract#guard#'))
         return '- [P3] 방어 검사의 필요성을 확인하세요 — '+item.File+':'+item.Line+'\n  '+reason
     if(key.startsWith('contract#parse#')){
@@ -84,13 +104,14 @@ function comment(key,item,reason){
 function enforce(data,resolutions,findings,deferred){
     prefabs.enforce(data,resolutions,findings,deferred,cited)
     for(const [key,item] of Object.entries(data.required)){
-        if(!/^contract#(parse|screen|guard)#/.test(key))continue
+        if(!/^contract#(parse|screen|guard|fallback)#/.test(key))continue
         const answer=resolutions[key]||{}
         const result=classify(data,key,item,answer)
         const reason=typeof answer.reason==='string'&&answer.reason.trim()||'근거 누락'
         resolutions[key]={...answer,result,reason}
         if(result==='unresolved'){
-            deferred.add(key+' '+item.File+' 입력 보장·예외 처리 또는 적용 제외 근거 확인 필요')
+            if(key.startsWith('contract#fallback#'))deferred.add(key+' '+item.File+':'+item.Line+' 부재와 기본값을 구분할 필요가 없는 근거 또는 구별 방법 확인 필요')
+            else deferred.add(key+' '+item.File+' 입력 보장·예외 처리 또는 적용 제외 근거 확인 필요')
             continue
         }
         if(result!=='finding')continue
@@ -103,6 +124,9 @@ function enforce(data,resolutions,findings,deferred){
 
 const instructions=[
     prefabs.instructions,
+    'For EVERY contract#fallback# key supply result, basis and a Korean reason. Compare absence with a present value equal to the substitute. Trace both results to the consumer of this particular return, stored value or notification. A read-only projection can erase the distinction. Retaining the source elsewhere, an optional independent getter, a non-nullable return type, a missing caller, or a new caller in this task cannot justify merging the states.',
+    'If the change merges these states without independent support use basis "unsupported", or "conflict" if consumers require a distinction. Return finding and include [contract#fallback#N] with its actual index in the corresponding native finding. Recommend preserving absence until the intended behavior is established. Do not invent a different substitute. When specific necessary evidence is inaccessible, use unresolved with basis "unknown". Check equivalent forms beyond the listed sites too.',
+    'An exemption needs false_positive and basis "requirement" with requirement quoting the exact words that authorize this equivalence, or "existing" with proof:{file,line} citing the pre-task contract or use that demonstrates it. If the expression does not substitute a value for absence or the result itself preserves the distinction, use "distinct" with proof:{file,line} identifying how. Explain both cases. Do not flag an established default merely for its syntax.',
     'For EVERY contract#guard# key give need and a Korean reason tracing the tested value, its producer, caller guarantees, and why this check is or is not needed here. Also inspect other defensive code (including fallback, catch and implicit checks). For each new constraint require independent justification. Public visibility, a missing caller, a representable value, the guard itself, a server folder or throwing instead of hiding a bug cannot establish that justification.',
     'Use need "internal" for internal mistakes alone, "redundant" for still-valid upstream guarantees and "unsupported" for speculative restrictions with no supporting path or contract in the supplied task. These require a separate style finding per site even if the check throws and even in new code without callers. Include [contract#guard#N] with its actual index in that finding. If a specific relevant source or product decision is genuinely missing, use need "unknown" and unresolved, explaining what is missing.',
     'Use need "external" for demonstrated untrusted input, "invalidated" for an actual intervening operation that can break the guarantee, or "contract" for a required invariant or explicit API obligation. For these exemptions return false_positive with proof:{file,line} citing the concrete source, mutation or contract independently of the check and method declaration. For contract you may instead supply requirement with the exact relevant quotation from requirements. Do not remove validation of actual client requests on the server. For normal control flow (exit or throw only) use need "flow" and explain the intended branch and effect. Do not use flow for speculative guards.',

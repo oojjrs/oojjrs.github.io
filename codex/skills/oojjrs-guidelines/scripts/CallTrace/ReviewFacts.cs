@@ -10,20 +10,40 @@ public sealed partial class Program
 
     private sealed record Guard(string File, int Line, int Offset, int Declaration, string Kind);
 
+    private static bool ChecksAbsence(ExpressionSyntax condition)
+    {
+        return condition.DescendantNodesAndSelf().Any(n => n is LiteralExpressionSyntax { Token.Text: "null" } or MemberAccessExpressionSyntax { Name.Identifier.ValueText: "HasValue" } or InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "TryGetValue" } });
+    }
+
     private static Guard? DefensiveCheck(SyntaxNode node, int[][] ranges, Func<SyntaxTree, SemanticModel> getModel)
     {
         string kind;
         if (node is InvocationExpressionSyntax call)
         {
             var name = (call.Expression as MemberAccessExpressionSyntax)?.Name ?? call.Expression as SimpleNameSyntax;
-            if (name == null || name.Identifier.ValueText.StartsWith("ThrowIf", StringComparison.Ordinal) == false)
-                return null;
+            if (name?.Identifier.ValueText == "GetValueOrDefault")
+            {
+                kind = "fallback";
+            }
+            else
+            {
+                if (name == null || name.Identifier.ValueText.StartsWith("ThrowIf", StringComparison.Ordinal) == false)
+                    return null;
 
-            var method = getModel(node.SyntaxTree).GetSymbolInfo(call).Symbol as IMethodSymbol;
-            if (method != null && (method.IsStatic == false || method.ContainingNamespace.ToDisplayString() != "System" || method.ContainingType.Name.EndsWith("Exception", StringComparison.Ordinal) == false))
-                return null;
+                var method = getModel(node.SyntaxTree).GetSymbolInfo(call).Symbol as IMethodSymbol;
+                if (method != null && (method.IsStatic == false || method.ContainingNamespace.ToDisplayString() != "System" || method.ContainingType.Name.EndsWith("Exception", StringComparison.Ordinal) == false))
+                    return null;
 
-            kind = name.Identifier.ValueText;
+                kind = name.Identifier.ValueText;
+            }
+        }
+        else if (node is BinaryExpressionSyntax { OperatorToken.Text: "??", Right: not ThrowExpressionSyntax })
+        {
+            kind = "fallback";
+        }
+        else if (node is ConditionalExpressionSyntax { WhenTrue: not ThrowExpressionSyntax, WhenFalse: not ThrowExpressionSyntax } choice && ChecksAbsence(choice.Condition))
+        {
+            kind = "fallback";
         }
         else if (node is ThrowStatementSyntax { Expression: not null } or ThrowExpressionSyntax)
         {
@@ -37,7 +57,7 @@ public sealed partial class Program
             if (IsChanged(branch.Condition, ranges) == false && IsChanged(exit, ranges) == false)
                 return null;
 
-            kind = "exit";
+            kind = (exit is ReturnStatementSyntax { Expression: not null }) && ChecksAbsence(branch.Condition) ? "fallback" : "exit";
         }
         else
         {

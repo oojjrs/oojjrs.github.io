@@ -86,6 +86,29 @@ class Entry {
     assert.ok(guards.every(g=>g.Declaration===6))
 })
 
+test('missing values have independent checks without treating a throw or plain read as a substitute',t=>{
+    const {result}=scenario(t,`
+using System;
+class Entry {
+    static int Count(int? value) => value ?? 0;
+    static int Amount(int? value) => value.GetValueOrDefault();
+    static string Label(string value) => value ?? string.Empty;
+    static int Size(string value) => value is null ? 0 : value.Length;
+    static int Read(int? value) {
+        if (!value.HasValue) return 0;
+        return value.Value;
+    }
+    static string Require(string value) => value ?? throw new ArgumentNullException();
+    static int? Keep(string value) => value?.Length;
+    static int Choose(bool next) => next ? 1 : 0;
+    static void Main() {}
+}
+`.trimStart())
+    const guards=result.evidence.guards
+    assert.deepEqual(guards.filter(g=>g.Kind==='fallback').map(g=>g.Line),[3,4,5,6,8])
+    assert.deepEqual(guards.filter(g=>g.Kind!=='fallback').map(g=>g.Kind),['throw'])
+})
+
 test('immediate LINQ method groups are conditional and logging argument reads keep their compile-time condition',t=>{
     const {root,result,check}=scenario(t,`
 using System.Diagnostics;

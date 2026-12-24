@@ -112,6 +112,45 @@ test('a public declaration and the guard itself cannot justify a restriction',()
     assert.equal(run({need:'flow'}),'pass')
 })
 
+test('an unsupported absence mapping cannot pass or disappear behind another guard',()=>{
+    const guards=[{...site,Kind:'ThrowIfNull'},{...site,Line:9,Kind:'fallback'}]
+    const required=evidence.checks({evidence:{guards}})
+    const key='contract#fallback#1'
+    assert.deepEqual(evidence.checks({guards,guarantees:[]}),required)
+    const answers={'contract#guard#0':{need:'external',proof,result:'false_positive',reason:'request'}}
+    const packet={required,sources:data.sources}
+    assert.equal(decide(packet,answers,'pass','').decision,'blocked')
+    for(const basis of ['unsupported','conflict']){
+        const r=decide(packet,{...answers,[key]:{basis,result:'false_positive',reason:'absence is indistinguishable from zero'}},'pass','')
+        assert.equal(r.decision,'changes')
+        assert.equal(r.findings.length,1)
+        assert.match(r.findings[0],/Request.cs:9/)
+    }
+    answers[key]={result:'finding',basis:'unsupported',reason:'not specified'}
+    const r=decide(packet,answers,'changes','- [P2] ['+key+'] preserve absence — Request.cs:9')
+    assert.deepEqual(r.findings,['- [P2] preserve absence — Request.cs:9'])
+})
+
+test('merging a missing value requires a specification or a pre-task contract',()=>{
+    const key='contract#fallback#0'
+    const packet={
+        required:{[key]:{File:'Count.cs',Line:1,Kind:'fallback'}},
+        requirements:'Display zero when missing.',
+        sources:[{file:'Count.cs',source:'int Count => source ?? 0;'}, {file:'Caller.cs',source:'Render(source ?? 0);'}],
+        origins:{files:[{file:'Count.cs',kind:'new',ranges:[[1,1]]}]}
+    }
+    const run=answer=>decide(packet,{[key]:{result:'false_positive',reason:'display policy',...answer}},'pass','').decision
+    assert.equal(run({basis:'requirement',requirement:packet.requirements}),'pass')
+    assert.equal(run({basis:'requirement',requirement:'No preview means zero.'}),'blocked')
+    assert.equal(run({basis:'existing',proof:{file:'Count.cs',line:1}}),'blocked')
+    assert.equal(run({basis:'existing',proof}),'pass')
+    packet.origins.files.push({file:'Caller.cs',kind:'modified',ranges:[[1,1]]})
+    assert.equal(run({basis:'existing',proof}),'blocked')
+    assert.equal(run({basis:'distinct'}),'blocked')
+    packet.sources[1].source='Render(source.HasValue, source ?? 0);'
+    assert.equal(run({basis:'distinct',proof}),'pass')
+})
+
 test('reused trace evidence still requires the same decisions',()=>{
     assert.deepEqual(evidence.checks({...trace.evidence,guarantees:[]}),required)
 })

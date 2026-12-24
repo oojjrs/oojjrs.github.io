@@ -27,6 +27,7 @@ function includeContracts(files,studies,guide,topics,units,compare,context){
         for(const topic of ['validation.defensive','validation.boundary','validation.client','validation.expiry','design.guarantee'])topics.add(topic)
         units.add('fn.4')
         compare.guardNeed='방어 코드를 넣기 전에 검사할 값마다 정상 동작 중 실패하는 실제 입력 경로, 앞단의 보장과 그 보장이 깨지는 지점, 여기서 처리할 이유를 확인한다. public이거나 호출자가 보이지 않는다는 사실만으로 외부 입력을 가정하지 않는다. 내부 구현 실수만 대비하거나 보장된 조건을 반복하는 검사, 요구에 없는 값 제약은 추가하지 않는다. 실제 외부 요청은 첫 상태 변경 전에 검증하고 콜백 후에는 달라질 수 있는 조건만 다시 확인한다. 근거가 모호하면 먼저 묻는다.'
+        compare.absenceDefault='값이 없을 때 기본값으로 읽거나 저장하기 전에 미설정 상태와 실제 그 값이 들어온 상태를 나란히 비교한다. 각 호출자에게 두 상태가 같은 의미라는 요구사항이나 기존 계약이 있는지 확인한다. 조회 전용이거나 원본이 남아 있다는 이유로 합치지 않는다. 근거가 없으면 부재를 구별할 수 있게 유지하고, 표시나 처리 정책을 정해야 하면 먼저 묻는다.'
     }
     if(guide.rules.some(r=>r.topic==='layout.role')){
         topics.add('layout.role')
