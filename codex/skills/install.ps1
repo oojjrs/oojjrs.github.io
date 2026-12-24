@@ -418,6 +418,25 @@ function Install-StyleReview {
     }
 }
 
+function Get-StyleReviewHandoff {
+    param([string]$Path)
+
+    $summary = [System.Collections.Generic.List[string]]::new()
+    foreach ($line in [IO.File]::ReadLines($Path, [Text.Encoding]::UTF8)) {
+        if (-not $summary.Count) {
+            if ($line -cnotmatch '^- sr-continuity-[\w-]+ \| ') { continue }
+        } elseif ($line -notmatch '^\s+-\s+') {
+            break
+        }
+        if ($line -match 'codex://threads/') { continue }
+        $summary.Add($line)
+    }
+    if (-not $summary.Count) {
+        throw "STYLEREVIEW> HANDOFF NOT FOUND {$Path}"
+    }
+    return $summary -join [Environment]::NewLine
+}
+
 function Invoke-SkillRefresh {
     if (-not $automatic) { Assert-NoReparsePointsInTree $Destination }
     $manifest = Get-RemoteSkillManifest
@@ -493,6 +512,10 @@ function Invoke-SkillRefresh {
         }
         $revision = ($json | ConvertFrom-Json).revision
         Install-StyleReview -Revision $revision -ResolverBytes $resolver.Bytes
+        if ($automatic) {
+            $memoryPath = Join-Path $Destination ".oojjrs-style-review/$revision/StyleReview/CodexWorkMemory.md"
+            $handoff = Get-StyleReviewHandoff $memoryPath
+        }
     }
 
     foreach ($update in $pendingUpdates) {
@@ -529,8 +552,9 @@ function Invoke-SkillRefresh {
         if ($receipt) { [System.IO.File]::WriteAllLines($receipt, [string[]]$checked) }
         Write-Output "skills: $($requested -join ',') checked; $($pendingUpdates.Count) files updated"
         if ('oojjrs-guidelines' -cin $requested) {
-            $memoryPath = Join-Path $Destination ".oojjrs-style-review/$revision/StyleReview/CodexWorkMemory.md"
             Write-Output "StyleReview project memory: $memoryPath"
+            Write-Output "STYLEREVIEW> PROJECT CONTEXT ONLY"
+            Write-Output $handoff
         }
         return
     }
