@@ -18,3 +18,8 @@ Apply these rules to work in Unity projects and packages. Read them before selec
    - Only the top-level category roots fixed at project creation, such as Title, Ingame, Lobby, and Common, may be opened directly to establish their initial subscriptions. Do not add or remove exception roots or extend this exception to descendants.
    - Keep each UI component normally within 50 physical lines and below 100 lines even when larger.
 8. Before direct Unity gameplay testing, present the target, method, and test scope and obtain the user's explicit prior approval, including when entering Play Mode, launching a player, or sending game input through the CLI or APIs.
+9. For new Unity game projects, use the following folder conventions.
+   - Place the Unity project in `Client`. Keep `Data`, `Server`, `Tool` and `Publish` alongside it when needed.
+   - Use singular folder names except for Unity conventions and established English usage. Preserve `Assets`, `Sources`, `Scenes`, `Scripts` and `Settings`.
+   - Organize first-party assets under `Client/Assets/Sources` by purpose using `Atlas`, `Control`, `Data`, `Effect`, `Font`, `Localization`, `Model`, `Prefab`, `Scenes`, `Scripts`, `Settings`, `Sound` and `Ui` as needed.
+   - Separate `Scripts/Client`, `Scripts/Entity`, `Scripts/Net` and `Scripts/Server` by responsibility. Mirror the `Prefab/Ui` hierarchy under `Scripts/Client/Ui`.
