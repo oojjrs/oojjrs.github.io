@@ -386,7 +386,9 @@ function Install-StyleReview {
         & $node --no-warnings (Join-Path $source 'archive.cjs') restore (Join-Path $source 'db-parts') $runtime | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'StyleReview database restore failed.' }
         Get-ChildItem -LiteralPath $source -Filter '*.cjs' -File | Copy-Item -Destination $runtime
-        Copy-Item -LiteralPath (Join-Path $source 'CodexWorkMemory.md') -Destination $runtime
+        if (-not [IO.File]::Exists((Join-Path $runtime 'CodexWorkMemory.md'))) {
+            Copy-Item -LiteralPath (Join-Path $source 'CodexWorkMemory.md') -Destination $runtime
+        }
         Copy-Item -LiteralPath (Join-Path $source 'syntax') -Destination $runtime -Recurse
         & $node (Join-Path $runtime 'scan.cjs') compile
         if ($LASTEXITCODE -ne 0) { throw 'StyleReview requires the .NET 10 SDK.' }
