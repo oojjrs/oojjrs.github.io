@@ -220,7 +220,7 @@ function Get-RemoteSkillManifest {
             Size = [long]$entry.size
         }
     }
-    foreach ($required in @('Sync-OojjrsSkills.ps1','StyleReview.json','Resolve-StyleReviewNode.ps1')) {
+    foreach ($required in @('Sync-OojjrsSkills.ps1','StyleReview.json','Review-Code.ps1')) {
         if (-not $seenPaths.ContainsKey("oojjrs-guidelines/scripts/$required")) {
             throw "Missing official skill file: $required"
         }
@@ -333,7 +333,7 @@ New-Item -ItemType Directory -Force -Path $Destination | Out-Null
 $destinationRoot = $Destination + [System.IO.Path]::DirectorySeparatorChar
 
 function Install-StyleReview {
-    param([string]$revision, [byte[]]$resolverBytes)
+    param([string]$revision)
     if ($revision -cnotmatch '^[a-f0-9]{40}$') { throw 'Invalid StyleReview revision.' }
 
     $store = Join-Path $Destination '.oojjrs-style-review'
@@ -344,7 +344,24 @@ function Install-StyleReview {
     $missing = @()
     if (Test-Path -LiteralPath $release) {
         Assert-NoReparsePointsInTree $release
-        $required = @('CodexWorkMemory.md','review.cjs','guidance.cjs','file.cjs','knowledge.cjs','similar.cjs','precedents.cjs','implementations.cjs','example-index.cjs','syntax/examples.gz','syntax/bodies.gz','decisions.sqlite','catalog.sqlite','evidence.sqlite','$Trash/build/bin/Scan/release/Scan.dll')
+        $required = @(
+            'CodexWorkMemory.md','syntax/examples.gz','syntax/bodies.gz','decisions.sqlite','catalog.sqlite','evidence.sqlite',
+            'bin/StyleReview.dll','bin/StyleReview.runtimeconfig.json','bin/StyleReview.deps.json',
+            'bin/Microsoft.Data.Sqlite.dll','bin/SQLitePCLRaw.core.dll','bin/SQLitePCLRaw.batteries_v2.dll','bin/SQLitePCLRaw.provider.e_sqlite3.dll',
+            'bin/Data/Prompts.json','bin/Data/Baseline.json','bin/Data/CaseTargets.sql','bin/Data/Commands.json','bin/Data/Decisions.sql',
+            'bin/Data/Guides.json','bin/Data/Guides.sql','bin/Data/Hierarchy.json','bin/Data/Hierarchy.sql','bin/Data/Knowledge.sql'
+        )
+        if ([Runtime.InteropServices.RuntimeInformation]::IsOSPlatform([Runtime.InteropServices.OSPlatform]::Windows) -and
+            [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -eq 'X64') {
+            $required += @('bin/StyleReview.exe','bin/e_sqlite3.dll')
+            foreach ($name in @('Scan','CallTrace')) {
+                $required += @("bin/$name/$name.dll","bin/$name/$name.runtimeconfig.json","bin/$name/$name.deps.json",
+                    "bin/$name/Microsoft.CodeAnalysis.dll","bin/$name/Microsoft.CodeAnalysis.CSharp.dll")
+            }
+        } else {
+            $required += @('$Trash/build/bin/Scan/release/Scan.dll','bin/runtimes/win-x64/native/e_sqlite3.dll',
+                'bin/runtimes/win-arm64/native/e_sqlite3.dll','bin/runtimes/win-x86/native/e_sqlite3.dll')
+        }
         $missing = @($required | Where-Object { -not [IO.File]::Exists((Join-Path $release "StyleReview/$_")) })
         if (-not $missing.Count) {
             Write-Verbose "StyleReview $revision already installed."
@@ -359,15 +376,21 @@ function Install-StyleReview {
     $runtime = Join-Path $bundle 'StyleReview'
     $prompt = $env:GIT_TERMINAL_PROMPT
     $interactive = $env:GCM_INTERACTIVE
+    $saved = @{}
+    foreach ($name in @('STYLE_REVIEW_HOME','STYLE_REVIEW_DATA','STYLE_REVIEW_GUIDELINES','DOTNET_CLI_HOME','DOTNET_CLI_TELEMETRY_OPTOUT','DOTNET_NOLOGO','DOTNET_GENERATE_ASPNET_CERTIFICATE','DOTNET_ADD_GLOBAL_TOOLS_TO_PATH','DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE','NUGET_PACKAGES','NUGET_HTTP_CACHE_PATH')) {
+        $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+    }
     try {
-        $resolver = Join-Path $Destination 'oojjrs-guidelines/scripts/Resolve-StyleReviewNode.ps1'
-        if ($resolverBytes) {
-            [void][IO.Directory]::CreateDirectory($work)
-            $resolver = Join-Path $work 'Resolve-StyleReviewNode.ps1'
-            [IO.File]::WriteAllBytes($resolver, $resolverBytes)
-        }
-        $node = & $resolver
-        Write-Verbose "StyleReview Node.js: $node"
+        $dotnet = (Get-Command dotnet -CommandType Application -ErrorAction Stop).Source
+        $env:DOTNET_CLI_HOME = Join-Path $work 'cli'
+        $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+        $env:DOTNET_NOLOGO = '1'
+        $env:DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
+        $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'
+        $env:DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE = 'true'
+        if (-not $env:NUGET_PACKAGES) { $env:NUGET_PACKAGES = Join-Path $work 'packages' }
+        if (-not $env:NUGET_HTTP_CACHE_PATH) { $env:NUGET_HTTP_CACHE_PATH = Join-Path $work 'http' }
+        $env:STYLE_REVIEW_GUIDELINES = Join-Path $bundle 'oojjrs.github.io/codex'
 
         $env:GIT_TERMINAL_PROMPT = '0'
         $env:GCM_INTERACTIVE = 'never'
@@ -383,18 +406,21 @@ function Install-StyleReview {
 
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $source 'guidelines.zip'), (Join-Path $bundle 'oojjrs.github.io'))
-        & $node --no-warnings (Join-Path $source 'archive.cjs') restore (Join-Path $source 'db-parts') $runtime | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw 'StyleReview database restore failed.' }
-        Get-ChildItem -LiteralPath $source -Filter '*.cjs' -File | Copy-Item -Destination $runtime
+        $env:STYLE_REVIEW_HOME = $source
+        $env:STYLE_REVIEW_DATA = $source
+        & (Join-Path $source 'Expand-StyleReview.ps1') -Runtime $runtime
         if (-not [IO.File]::Exists((Join-Path $runtime 'CodexWorkMemory.md'))) {
             Copy-Item -LiteralPath (Join-Path $source 'CodexWorkMemory.md') -Destination $runtime
         }
         Copy-Item -LiteralPath (Join-Path $source 'syntax') -Destination $runtime -Recurse
-        & $node (Join-Path $runtime 'scan.cjs') compile
+        $env:STYLE_REVIEW_HOME = $runtime
+        $env:STYLE_REVIEW_DATA = $runtime
+        $entry = Join-Path $runtime 'bin/StyleReview.dll'
+        & $dotnet $entry scan compile
         if ($LASTEXITCODE -ne 0) { throw 'StyleReview requires the .NET 10 SDK.' }
-        & $node --no-warnings (Join-Path $runtime 'review.cjs') guide all | Out-Null
+        & $dotnet $entry guide all | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'StyleReview guideline verification failed.' }
-        & $node --no-warnings (Join-Path $runtime 'similar.cjs') verify (Join-Path $source 'db-parts/manifest.json') | Out-Null
+        & $dotnet $entry similar verify (Join-Path $source 'db-parts/manifest.json') | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'StyleReview reference verification failed.' }
         if ($missing.Count) {
             foreach ($file in (Get-ChildItem -LiteralPath $bundle -File -Recurse -Force)) {
@@ -408,6 +434,13 @@ function Install-StyleReview {
         }
         Write-Host "StyleReview $revision installed."
     } finally {
+        foreach ($name in $saved.Keys) {
+            if ($null -eq $saved[$name]) {
+                [Environment]::SetEnvironmentVariable($name, [Management.Automation.Language.NullString]::Value)
+            } else {
+                [Environment]::SetEnvironmentVariable($name, $saved[$name])
+            }
+        }
         $env:GIT_TERMINAL_PROMPT = $prompt
         $env:GCM_INTERACTIVE = $interactive
         if ([IO.Directory]::Exists($work)) {
@@ -501,8 +534,6 @@ function Invoke-SkillRefresh {
 
     $pinPath = Join-Path $Destination 'oojjrs-guidelines/scripts/StyleReview.json'
     if (-not $automatic -or 'oojjrs-guidelines' -cin $requested) {
-        $resolverPath = Join-Path $Destination 'oojjrs-guidelines/scripts/Resolve-StyleReviewNode.ps1'
-        $resolver = $pendingUpdates | Where-Object { $_.LocalPath -eq $resolverPath }
         $pin = $pendingUpdates | Where-Object { $_.LocalPath -eq $pinPath }
         if ($pin) {
             $json = [Text.Encoding]::UTF8.GetString($pin.Bytes)
@@ -511,7 +542,7 @@ function Invoke-SkillRefresh {
             $json = [IO.File]::ReadAllText($pinPath)
         }
         $revision = ($json | ConvertFrom-Json).revision
-        Install-StyleReview -Revision $revision -ResolverBytes $resolver.Bytes
+        Install-StyleReview -Revision $revision
         if ($automatic) {
             $memoryPath = Join-Path $Destination ".oojjrs-style-review/$revision/StyleReview/CodexWorkMemory.md"
             $handoff = Get-StyleReviewHandoff $memoryPath
