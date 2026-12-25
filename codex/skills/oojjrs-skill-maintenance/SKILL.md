@@ -13,6 +13,8 @@ For authorized commits and publication, use `$oojjrs-project-finish-work`, inclu
 
 ## Requirements
 
+지침을 수정하면 StyleReview 색인과 배포본을 함께 갱신하고, 푸시할 원문과 고정 버전의 색인이 일치하지 않으면 푸시를 중단한다.
+
 1. Prefix every user-authored skill with `oojjrs-` so its ownership is clear from the name.
 2. Keep every active user-authored skill and every file it needs under `codex/skills` so a clean Codex machine can reproduce the complete active skill environment.
 3. Keep an intentionally disabled skill intact under `codex/skills-disabled`. Exclude it from active routing, installation, and automatic discovery; retain its complete files so it can be explicitly reactivated later.

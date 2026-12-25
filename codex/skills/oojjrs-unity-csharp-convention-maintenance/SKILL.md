@@ -16,6 +16,8 @@ Treat the Unity C# convention as one document set:
 
 ## Workflow
 
+지침을 수정하면 StyleReview 색인과 배포본을 함께 갱신하고, 푸시할 원문과 고정 버전의 색인이 일치하지 않으면 푸시를 중단한다.
+
 1. Inspect every representation before editing.
 2. Synchronize all applicable representations using separately approved exact wording for each language and location. Consistency does not authorize translating or filling missing text. Obtain any indispensable wording approval before publication; never publish an incomplete language or copy set.
 3. Keep approved rule order, numbering, meaning, decision criteria, and correct/incorrect examples aligned; do not invent new examples or translations merely to fill a representation. The concise Codex copy may omit long examples but must not omit or weaken a rule.

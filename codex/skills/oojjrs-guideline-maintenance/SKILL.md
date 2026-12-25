@@ -27,6 +27,8 @@ Use this skill when durable public guidance must change.
 
 ## Editing And Validation
 
+지침을 수정하면 StyleReview 색인과 배포본을 함께 갱신하고, 푸시할 원문과 고정 버전의 색인이 일치하지 않으면 푸시를 중단한다.
+
 1. Keep the change narrow and remove superseded or duplicated wording rather than layering another exception on top.
 2. Validate only changed guidance semantics and affected references against independent source material.
 3. If guidance alignment requires a public skill artifact change, finish the independent guidance phase and route the aligned skill phase to `$oojjrs-skill-maintenance`; do not load both for the same phase.

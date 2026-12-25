@@ -220,7 +220,7 @@ function Get-RemoteSkillManifest {
             Size = [long]$entry.size
         }
     }
-    foreach ($required in @('Sync-OojjrsSkills.ps1','StyleReview.json','Review-Code.ps1')) {
+    foreach ($required in @('Sync-OojjrsSkills.ps1','StyleReview.json','StyleReviewHooks.ps1','Review-Code.ps1')) {
         if (-not $seenPaths.ContainsKey("oojjrs-guidelines/scripts/$required")) {
             throw "Missing official skill file: $required"
         }
@@ -235,6 +235,7 @@ function Get-RemoteSkillManifest {
 
     return [pscustomobject]@{
         Commit = $commitSha
+        Guides = @($codexTree.tree | Where-Object { $_.path -like '*.md' -and $_.path -cne 'index.md' })
         Skills = $skillNames
         Files = $files
         RawBaseUrl = "https://raw.githubusercontent.com/$RemoteRepository/$commitSha"
@@ -331,6 +332,20 @@ if (-not $Destination -or $Destination -eq $destinationDriveRoot) {
 Assert-NoReparsePointInPath -Path $Destination
 New-Item -ItemType Directory -Force -Path $Destination | Out-Null
 $destinationRoot = $Destination + [System.IO.Path]::DirectorySeparatorChar
+
+function Assert-StyleReviewSources {
+    param([string]$Revision, $Manifest)
+    $root = Join-Path $Destination ".oojjrs-style-review/$Revision/oojjrs.github.io/codex"
+    $names = @(Get-ChildItem -LiteralPath $root -File -Filter '*.md' | Where-Object { $_.Name -cne 'index.md' })
+    if (-not $names.Count -or $names.Count -ne $Manifest.Guides.Count) { throw 'StyleReview document set mismatch.' }
+    foreach ($entry in $Manifest.Guides) {
+        if ($entry.mode -ne '100644' -or $entry.path -cnotin $names.Name) { throw "Unindexed guidance $($entry.path)" }
+        $file = Join-Path $root $entry.path
+        $text = [IO.File]::ReadAllText($file).Replace("`r`n", "`n")
+        $hash = Get-BytesGitBlobSha1 ([Text.Encoding]::UTF8.GetBytes($text))
+        if ($hash -cne $entry.sha) { throw "StyleReview guidance mismatch at $($Manifest.Commit) for $($entry.path)" }
+    }
+}
 
 function Install-StyleReview {
     param([string]$revision)
@@ -543,6 +558,7 @@ function Invoke-SkillRefresh {
         }
         $revision = ($json | ConvertFrom-Json).revision
         Install-StyleReview -Revision $revision
+        Assert-StyleReviewSources $revision $manifest
         if ($automatic) {
             $memoryPath = Join-Path $Destination ".oojjrs-style-review/$revision/StyleReview/CodexWorkMemory.md"
             $handoff = Get-StyleReviewHandoff $memoryPath
@@ -644,6 +660,12 @@ function Invoke-SkillRefresh {
         }
     }
 
+    $checkout = $env:OOJJRS_GUIDELINES_REPO
+    if (-not $checkout -and $PSScriptRoot) {
+        $candidate = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+        if (Test-Path -LiteralPath (Join-Path $candidate 'codex/skills/install.ps1') -PathType Leaf) { $checkout = $candidate }
+    }
+    & (Join-Path $Destination 'oojjrs-guidelines/scripts/StyleReviewHooks.ps1') -Action Install -SiteRoot $checkout
     Write-Host "Skill sync at $($manifest.Commit): $($manifest.Skills.Count) skills and $($manifest.Files.Count) files checked; $($pendingUpdates.Count) downloaded, $unchangedCount unchanged; $staleFileCount stale files and $staleSkillCount stale skill folders removed."
 }
 

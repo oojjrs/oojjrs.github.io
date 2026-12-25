@@ -28,6 +28,8 @@ Use the [common work rules](https://oojjrs.github.io/codex/common-work-guideline
 
 ## Commit and verify
 
+지침을 수정하면 StyleReview 색인과 배포본을 함께 갱신하고, 푸시할 원문과 고정 버전의 색인이 일치하지 않으면 푸시를 중단한다.
+
 1. Compare the proposed subject and any necessary body with the staged changes and the loaded rule 11. Check the requested language, user style, identifiers and versions. Resolve the identity from that rule.
 2. Set `GIT_AUTHOR_NAME` and `GIT_COMMITTER_NAME` only for the Git commit process. Immediately after committing, run `git show -s --format='%an|%cn' HEAD` and compare both values with the required identity. Report a mismatch before proceeding. Do not alter the user's Git configuration.
 3. Push only to the verified target when authorized. Read back that exact remote ref and verify it contains the pushed commit. Reconcile the initiating checkout with the verified tip and confirm its preserved state. If an isolated rebase rewrote the initiating tip, retain a recoverable backup. Move the original branch only after confirming it has not independently advanced and every original commit is represented in the pushed history. On an independent advance or restoration conflict, keep the backup and report the blocker.
