@@ -1,11 +1,11 @@
 ---
 name: oojjrs-mines-art-asset-pipeline
-description: Use as the primary domain for H:\Mines art, UI, theme, effect, treasure, profile reward, tile, flag, preview, and Unity asset work. It owns image-first creation, Unity metadata safety, and narrow synchronization of changed asset entries in Design.html. Substantive Design.html layout or structure uses the Design HTML Builder in a separate phase; audio and true 2D sprite animation use their own domains.
+description: Use as the primary domain for H:\Game\Mines art, UI, theme, effect, treasure, profile reward, tile, flag, preview, and Unity asset work. It owns image-first creation, Unity metadata safety, and narrow synchronization of changed asset entries in Design.html. Substantive Design.html layout or structure uses the Design HTML Builder in a separate phase; audio and true 2D sprite animation use their own domains.
 ---
 
 # oojjrs Mines Art Asset Pipeline
 
-Use this skill for `H:\Mines` art and Unity asset work.
+Use this skill for `H:\Game\Mines` art and Unity asset work.
 
 ## Start
 

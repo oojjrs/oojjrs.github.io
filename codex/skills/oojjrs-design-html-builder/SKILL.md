@@ -7,7 +7,7 @@ description: Build, rebuild, recover, or substantially update project Design.htm
 
 Use this as the primary domain for substantive `Design.html` creation, recovery, or rebuild work. It owns the planning-document rules needed for that work and supersedes `$oojjrs-project-design-document-router`; do not load both.
 
-For `H:\Mines`, this skill owns substantive document layout or structure work. The Mines art pipeline may run in a separate asset phase and may synchronize only the entries directly affected by its asset changes, within the public guideline's document-text approval scope.
+For `H:\Game\Mines`, this skill owns substantive document layout or structure work. The Mines art pipeline may run in a separate asset phase and may synchronize only the entries directly affected by its asset changes, within the public guideline's document-text approval scope.
 
 ## Required Reads
 

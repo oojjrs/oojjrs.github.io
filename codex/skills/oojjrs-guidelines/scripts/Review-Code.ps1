@@ -5,7 +5,7 @@ if (-not $runtime) {
     $revision = ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'StyleReview.json')) | ConvertFrom-Json).revision
     if ($revision -cnotmatch '^[a-f0-9]{40}$') { throw 'Invalid StyleReview revision.' }
     $managed = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../../.oojjrs-style-review/$revision/StyleReview"))
-    $runtime = if ([IO.Directory]::Exists($managed)) { $managed } else { 'H:\StyleReview' }
+    $runtime = if ([IO.Directory]::Exists($managed)) { $managed } else { 'H:\Tool\StyleReview' }
 }
 $runtime = [IO.Path]::GetFullPath($runtime)
 $entry = Join-Path $runtime 'bin/StyleReview.dll'

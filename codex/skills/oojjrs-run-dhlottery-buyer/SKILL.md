@@ -1,11 +1,11 @@
 ---
 name: oojjrs-run-dhlottery-buyer
-description: Run and manage the local UI-driven DHLottery helper in H:\연금복권 for Lotto 6/45 and Pension Lottery 720+. Use when the user asks Codex to prepare, dry-run, or explicitly execute a lottery purchase, inspect its local configuration, publish it, or configure its randomized interactive schedule.
+description: Run and manage the local UI-driven DHLottery helper in H:\Archive\연금복권 for Lotto 6/45 and Pension Lottery 720+. Use when the user asks Codex to prepare, dry-run, or explicitly execute a lottery purchase, inspect its local configuration, publish it, or configure its randomized interactive schedule.
 ---
 
 # Run DHLottery Buyer
 
-Use the local application at `H:\연금복권`. It controls only the official
+Use the local application at `H:\Archive\연금복권`. It controls only the official
 DHLottery web UI and always keeps final purchase authority with the user.
 
 ## Safety Boundary
@@ -26,10 +26,10 @@ DHLottery web UI and always keeps final purchase authority with the user.
 
 ## Local Entry Points
 
-- Buyer: `H:\연금복권\scripts\Buy-Lottery.ps1`
-- Publisher: `H:\연금복권\scripts\Publish.ps1`
+- Buyer: `H:\Archive\연금복권\scripts\Buy-Lottery.ps1`
+- Publisher: `H:\Archive\연금복권\scripts\Publish.ps1`
 - Randomized interactive schedule:
-  `H:\연금복권\scripts\Install-ScheduledTask.ps1`
+  `H:\Archive\연금복권\scripts\Install-ScheduledTask.ps1`
 
 Supported scopes are `Both`, `Lotto`, and `Pension`.
 
@@ -38,7 +38,7 @@ Supported scopes are `Both`, `Lotto`, and `Pension`.
 Use a dry-run unless the user explicitly asks to make a real purchase.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File "H:\연금복권\scripts\Buy-Lottery.ps1" -Scope Both -DryRun
+powershell -ExecutionPolicy Bypass -File "H:\Archive\연금복권\scripts\Buy-Lottery.ps1" -Scope Both -DryRun
 ```
 
 The application must report the verified round, tickets, count, and amount. A
@@ -73,7 +73,7 @@ Before installing or replacing the task, obtain the user's explicit weekday,
 center time, and jitter in minutes. Then run:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File "H:\연금복권\scripts\Install-ScheduledTask.ps1" -DayOfWeek Saturday -CenterTime 06:30 -JitterMinutes 15
+powershell -ExecutionPolicy Bypass -File "H:\Archive\연금복권\scripts\Install-ScheduledTask.ps1" -DayOfWeek Saturday -CenterTime 06:30 -JitterMinutes 15
 ```
 
 Interpret this example as a random start between 06:15 and 06:45. The script

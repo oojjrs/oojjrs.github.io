@@ -50,7 +50,7 @@ Use this as the primary domain for Steam announcement content and publication. F
 
 ## Mines reference
 
-For H:\Mines / Minesweeper Match, the established AppID is 1552270. Verify it against the live page before changes. The project has used ten locales: Korean, English, Japanese, Simplified Chinese, Traditional Chinese, German, French, Spanish (Spain), Russian and Portuguese (Brazil); verify the current set each time.
+For H:\Game\Mines / Minesweeper Match, the established AppID is 1552270. Verify it against the live page before changes. The project has used ten locales: Korean, English, Japanese, Simplified Chinese, Traditional Chinese, German, French, Spanish (Spain), Russian and Portuguese (Brazil); verify the current set each time.
 
 Read the latest relevant published announcement from the game's event dashboard, rather than hard-coding a historical event ID. The Korean footer below is historical reference data, not a default to insert. Verify the live localized versions and obtain separate approval of their exact wording and placement before copying them into a new announcement.
 
