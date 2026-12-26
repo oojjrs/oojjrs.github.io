@@ -1,0 +1,1 @@
+TraderDesign.page("caravan", ["assignment"]);

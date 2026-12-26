@@ -172,40 +172,67 @@ struct App : ApplicationT<App>
     XboxGameBarWidgetActivity hiddenActivity{nullptr};
     bool hiddenByWidget = false;
     bool changingHost = false;
-    std::chrono::steady_clock::time_point nextHostChange{};
+    bool refreshPending = false;
+    std::chrono::steady_clock::time_point retryHideAfter{};
     std::wstring folder;
     std::string lastState, lastValue;
     unsigned int refreshes = 0;
 
-    winrt::fire_and_forget syncHost(bool show)
+    void showDigits(bool show)
     {
-        if (!widget || changingHost || std::chrono::steady_clock::now() < nextHostChange) co_return;
+        const auto visibility = show ? Visibility::Visible : Visibility::Collapsed;
+        if (digits.Visibility() != visibility) digits.Visibility(visibility);
+    }
+
+    winrt::fire_and_forget syncHost(bool inGame)
+    {
+        if (!widget) co_return;
+        if (changingHost) {
+            refreshPending = true;
+            co_return;
+        }
         auto owner = get_strong();
         auto host = widget;
         try {
             const bool pinnedOnly = host.GameBarDisplayMode() == XboxGameBarDisplayMode::PinnedOnly;
-            const bool hide = pinnedOnly && !show;
+            const bool hide = !inGame && pinnedOnly && host.Pinned();
             const bool minimized = host.WindowState() == XboxGameBarWidgetWindowState::Minimized;
-            if (hide && host.Pinned() && !minimized) {
+            if (hide && (!minimized || host.Visible())) {
+                if (std::chrono::steady_clock::now() < retryHideAfter) co_return;
                 changingHost = true;
-                if (!hiddenActivity) hiddenActivity = XboxGameBarWidgetActivity(host, L"WatchForGame");
+                if (!hiddenActivity) {
+                    try { hiddenActivity = XboxGameBarWidgetActivity(host, L"WatchForGame"); }
+                    catch (const hresult_error&) {}
+                }
                 co_await host.MinimizeAsync();
-                if (widget == host) hiddenByWidget = true;
-            } else if (!hide && hiddenByWidget) {
-                changingHost = true;
-                if (minimized) co_await host.RestoreAsync();
-                if (widget == host) {
+                if (widget != host) co_return;
+                hiddenByWidget = true;
+                if (!host.Visible()) showDigits(false);
+            } else {
+                showDigits(inGame);
+                if (hiddenByWidget && (!minimized || inGame)) {
+                    if (minimized) {
+                        changingHost = true;
+                        co_await host.RestoreAsync();
+                        if (widget != host) co_return;
+                    }
                     hiddenByWidget = false;
                     hiddenActivity = nullptr;
                 }
-            } else co_return;
+            }
         } catch (const hresult_error& e) {
-            if (widget == host && !hiddenByWidget) hiddenActivity = nullptr;
+            if (widget != host) co_return;
+            if (!hiddenByWidget) hiddenActivity = nullptr;
+            if (!inGame) {
+                showDigits(false);
+                retryHideAfter = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+            }
             diagnostic("Game Bar visibility error "+std::to_string(e.code().value));
         }
-        if (widget == host) {
-            changingHost = false;
-            nextHostChange = std::chrono::steady_clock::now()+std::chrono::seconds(1);
+        changingHost = false;
+        if (refreshPending) {
+            refreshPending = false;
+            refresh(true);
         }
     }
 
@@ -233,12 +260,11 @@ struct App : ApplicationT<App>
         }
     }
 
-    void refresh()
+    void refresh(bool checkTarget)
     {
         const auto state = readFresh(folder + L"obs.txt", 5000);
         auto fps = readFresh(folder + L"fps.txt", 4000);
         if (fps.empty() || fps.size()>4 || fps.find_first_not_of("0123456789")!=std::string::npos) fps.clear();
-        const bool checkTarget = refreshes++ % 3 == 0;
         if (checkTarget) {
             bool show = false;
             try {
@@ -257,9 +283,8 @@ struct App : ApplicationT<App>
             setupHint.Visibility(hint?Visibility::Visible:Visibility::Collapsed);
 #endif
             if (!show && !state.empty()) show=!readFresh(folder+L"game-target.txt",2500).empty();
-            const auto visibility = show ? Visibility::Visible : Visibility::Collapsed;
-            if (digits.Visibility()!=visibility) digits.Visibility(visibility);
-            syncHost(show);
+            if (widget) syncHost(show);
+            else showDigits(show);
         }
         if (state != lastState) {
             auto color = Windows::UI::Color{255,55,235,93};
@@ -284,6 +309,9 @@ struct App : ApplicationT<App>
         const auto window = Window::Current();
         Frame frame;
         Canvas surface;
+        frame.BorderThickness({0,0,0,0});
+        frame.Background(SolidColorBrush(Windows::UI::Color{0,0,0,0}));
+        frame.IsTabStop(false);
         frame.IsHitTestVisible(false);
         surface.IsHitTestVisible(false);
 #ifdef STORE_PACKAGE
@@ -334,17 +362,28 @@ struct App : ApplicationT<App>
             diagnostic("Connecting view to Game Bar");
             hiddenByWidget = false;
             changingHost = false;
+            refreshPending = false;
+            retryHideAfter = {};
             hiddenActivity = nullptr;
             widget = XboxGameBarWidget(args,window.CoreWindow(),frame);
             diagnostic("Game Bar host connected");
             targets = XboxGameBarAppTargetTracker(widget);
+            auto refreshOnChange = [weak = get_weak(), dispatcher = window.Dispatcher()](auto const&, auto const&) {
+                dispatcher.RunAsync(Windows::UI::Core::CoreDispatcherPriority::Normal, [weak] {
+                    if (auto app = weak.get()) app->refresh(true);
+                });
+            };
+            widget.GameBarDisplayModeChanged(refreshOnChange);
+            widget.PinnedChanged(refreshOnChange);
+            widget.WindowStateChanged(refreshOnChange);
+            targets.TargetChanged(refreshOnChange);
         }
         folder = dataFolder();
         if (timer) timer.Stop();
         timer = DispatcherTimer();
         timer.Interval(std::chrono::milliseconds(230));
-        timer.Tick([this](auto const&,auto const&){ refresh(); });
-        refresh();
+        timer.Tick([this](auto const&,auto const&){ refresh(refreshes++ % 3 == 0); });
+        refresh(true);
         timer.Start();
         window.Activate();
         if (args) window.CoreWindow().IsInputEnabled(false);

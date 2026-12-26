@@ -1,0 +1,1 @@
+TraderDesign.page("mercenaries", ["growth"]);

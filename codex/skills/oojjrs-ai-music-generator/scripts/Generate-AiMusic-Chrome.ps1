@@ -2,8 +2,12 @@
 param(
     [Parameter(Position = 0)]
     [string] $Prompt,
-    [ValidateSet('Description', 'InstrumentalSections')]
+    [ValidateSet('Description', 'InstrumentalSections', 'SoundEffect')]
     [string] $InputMode = 'Description',
+    [string] $SoundKey,
+    [ValidateRange(1, 300)]
+    [int] $SoundTempo,
+    [switch] $SoundLoop,
     [string] $Title = '',
     [string] $Style = '',
     [string] $Username = 'oojjrs',
@@ -311,7 +315,9 @@ function Save-SongAudio {
     )
 
     $id = [string] $Song.id
-    $sourceTitle = if (-not [string]::IsNullOrWhiteSpace([string] $Song.title)) {
+    $sourceTitle = if ($soundEffect) {
+        'AMG'
+    } elseif (-not [string]::IsNullOrWhiteSpace([string] $Song.title)) {
         [string] $Song.title
     } elseif (-not [string]::IsNullOrWhiteSpace($Title)) {
         $Title
@@ -374,9 +380,17 @@ if (-not $downloadOnlyMode) {
     $Prompt = $Prompt.Replace("`r`n", "`n").Replace("`r", "`n")
 }
 if (-not $downloadOnlyMode -and [string]::IsNullOrWhiteSpace($Prompt)) {
-    throw '노래 설명(-Prompt)을 입력하세요.'
+    throw '생성할 소리의 설명(-Prompt)을 입력하세요.'
 }
-$promptLimit = if ($InputMode -eq 'InstrumentalSections') { 5000 } else { 3000 }
+$soundEffect = $InputMode -eq 'SoundEffect'
+if ($soundEffect) { $InputMode = 'SoundEffect' }
+if ($soundEffect -and ($Title -or $Style)) {
+    throw 'AMG 효과음에는 -Title과 -Style을 사용할 수 없습니다.'
+}
+if (($SoundKey -or $SoundTempo -or $SoundLoop) -and (-not $soundEffect -or $downloadOnlyMode)) {
+    throw 'AMG 효과음 생성 모드에서만 소리 옵션을 사용할 수 있습니다.'
+}
+$promptLimit = if ($soundEffect) { 500 } elseif ($InputMode -eq 'InstrumentalSections') { 5000 } else { 3000 }
 if ($Prompt.Length -gt $promptLimit) {
     throw "AI MUSIC> $InputMode 입력은 최대 $promptLimit`자입니다 : $($Prompt.Length)"
 }
@@ -465,7 +479,7 @@ try {
 
     Assert-DedicatedChromeListener
 
-    $targets = @(Invoke-RestMethod -Uri "$debugUrl/json")
+    $targets = Invoke-RestMethod -Uri "$debugUrl/json"
     $target = $targets |
         Where-Object { $_.type -eq 'page' -and $_.url -like "$baseUrl/*" } |
         Select-Object -First 1
@@ -532,6 +546,10 @@ Boolean(document.querySelector('form[action="/ko/users/sign_out"]'))
       id: data.songId,
       title: data.songTitle,
       prompt: data.songPrompt,
+      soundPrompt: documentCopy.getElementById('menu-template_song_' + data.songId)
+        ?.content.querySelector('[data-reuse-prompt-style-value]')?.dataset.reusePromptStyleValue || '',
+      audioUrl: data.songAudioUrl || '',
+      duration: data.songDuration || '',
       owner: data.songOwner,
       author: data.songAuthor,
       status: data.songStatus || ''
@@ -610,6 +628,9 @@ Boolean(document.querySelector('form[action="/ko/users/sign_out"]'))
             acknowledgeUnresolved  = [bool] $AcknowledgeUnresolvedGeneration
             baselineIds            = $baselineIds
             inputMode              = $InputMode
+            soundKey               = [string] $SoundKey
+            soundTempo             = $(if ($SoundTempo) { [string] $SoundTempo } else { '' })
+            soundLoop              = [bool] $SoundLoop
             preflightOnly          = $true
             username               = $Username
             prompt                 = $Prompt
@@ -660,9 +681,11 @@ Boolean(document.querySelector('form[action="/ko/users/sign_out"]'))
     }
     return values[0];
   };
-  const model = singleValue(new FormData(form), 'ai_model_name');
-  if (!model) throw new Error('AI MUSIC> CURRENT MODEL IS MISSING.');
+  const isSound = config.inputMode === 'SoundEffect';
+  const model = isSound ? null : singleValue(new FormData(form), 'ai_model_name');
+  if (!isSound && !model) throw new Error('AI MUSIC> CURRENT MODEL IS MISSING.');
   const mode = {
+    SoundEffect: { tabId: 'generation-sound-fx-tab', instrumental: null },
     Description: {
       tabId: 'generation-description-tab',
       promptId: 'generation-task-description',
@@ -680,72 +703,117 @@ Boolean(document.querySelector('form[action="/ko/users/sign_out"]'))
   const modeTab = document.getElementById(mode.tabId);
   if (!modeTab) throw new Error('AI MUSIC> INPUT MODE TAB IS MISSING.');
   modeTab.click();
-  const instrumental = form.querySelector(
-    'input[type="checkbox"][name="generation_task[instrumental]"]' +
-    '[data-workspace-form-target="instrumental"]'
-  );
-  if (!instrumental || instrumental.disabled) {
-    throw new Error('AI MUSIC> INSTRUMENTAL CHECKBOX IS UNAVAILABLE.');
+  const selector = isSound
+    ? 'button[type="submit"][formaction="/ko/generation_actions"][formmethod="post"][data-workspace-form-action-type-param="text_to_sound"]'
+    : 'button[type="submit"][name="button"]:not([formaction])';
+  const submits = form.querySelectorAll(selector);
+  const submit = submits[0];
+  if (submits.length !== 1 || submit.disabled || !submit.getClientRects().length ||
+      form.method !== 'post' || modeTab.getAttribute('aria-selected') !== 'true') {
+    throw new Error('AMG generation button unavailable.');
   }
-  if (instrumental.checked !== mode.instrumental) instrumental.click();
+  if (isSound) {
+    const account = document.querySelector('.workspace-sidebar__account-copy strong');
+    if (!form.closest('[data-workspace-form-sound-fx-unlocked-value="true"]') ||
+        account?.textContent.trim() !== config.username ||
+        submit.formAction !== location.origin + '/ko/generation_actions') {
+      throw new Error('AMG sound account or endpoint unavailable.');
+    }
+    const fields = {
+      prompt: config.prompt,
+      sound_key: config.soundKey,
+      sound_tempo: config.soundTempo
+    };
+    for (const [name, value] of Object.entries(fields)) {
+      const field = form.elements.namedItem('generation_action[' + name + ']');
+      if (!field || field.disabled || !field.getClientRects().length ||
+          (field.maxLength >= 0 && value.length > field.maxLength)) {
+        throw new Error('Invalid AMG sound field: ' + name);
+      }
+      field.value = value;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    const loop = form.querySelector('#generation_action_sound_loop');
+    if (loop.checked !== config.soundLoop) loop.click();
+    const action = form.querySelector('#generation_action_action_type');
+    action.value = submit.dataset.workspaceFormActionTypeParam;
+    const data = new FormData(form, submit);
+    for (const [name, value] of Object.entries({ ...fields, action_type: 'text_to_sound' })) {
+      const values = data.getAll('generation_action[' + name + ']');
+      if (values.length !== 1 || values[0] !== value) throw new Error('AMG field mismatch: ' + name);
+    }
+    if (data.has('generation_task[prompt]') || !form.checkValidity() ||
+        data.getAll('generation_action[sound_loop]').join(',') !== (config.soundLoop ? 'false,true' : 'false')) {
+      throw new Error('AMG sound form validation failed.');
+    }
+    if (config.preflightOnly) action.value = '';
+  } else {
+    const action = form.querySelector('#generation_action_action_type');
+    if (action) action.value = '';
+    const instrumental = form.querySelector(
+      'input[type="checkbox"][name="generation_task[instrumental]"]' +
+      '[data-workspace-form-target="instrumental"]'
+    );
+    if (!instrumental || instrumental.disabled) {
+      throw new Error('AI MUSIC> INSTRUMENTAL CHECKBOX IS UNAVAILABLE.');
+    }
+    if (instrumental.checked !== mode.instrumental) instrumental.click();
 
-  // Use the UI first: changing mode or instrumental can clear the active prompt.
-  const activeFields = config.inputMode === 'Description'
-    ? ['prompt']
-    : ['prompt', 'style', 'title'];
-  for (const name of activeFields) {
-    const fields = [...form.querySelectorAll(
-      '[name="generation_task[' + name + ']"]'
-    )].filter(field => !field.disabled && !field.closest('[hidden]'));
-    if (fields.length !== 1 || (name === 'prompt' && fields[0].id !== mode.promptId)) {
-      throw new Error(`AI MUSIC> EXPECTED ONE ACTIVE INPUT FIELD : ${name}`);
+    // Use the UI first: changing mode or instrumental can clear the active prompt.
+    const activeFields = config.inputMode === 'Description'
+      ? ['prompt']
+      : ['prompt', 'style', 'title'];
+    for (const name of activeFields) {
+      const fields = [...form.querySelectorAll(
+        '[name="generation_task[' + name + ']"]'
+      )].filter(field => !field.disabled && !field.closest('[hidden]'));
+      if (fields.length !== 1 || (name === 'prompt' && fields[0].id !== mode.promptId)) {
+        throw new Error(`AI MUSIC> EXPECTED ONE ACTIVE INPUT FIELD : ${name}`);
+      }
+      const field = fields[0];
+      if (field.maxLength >= 0 && config[name].length > field.maxLength) {
+        throw new Error(`AI MUSIC> FIELD EXCEEDS CURRENT LIMIT : ${name}`);
+      }
+      field.value = config[name];
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.dispatchEvent(new Event('change', { bubbles: true }));
     }
-    const field = fields[0];
-    if (field.maxLength >= 0 && config[name].length > field.maxLength) {
-      throw new Error(`AI MUSIC> FIELD EXCEEDS CURRENT LIMIT : ${name}`);
-    }
-    field.value = config[name];
-    field.dispatchEvent(new Event('input', { bubbles: true }));
-    field.dispatchEvent(new Event('change', { bubbles: true }));
-  }
-  const data = new FormData(form);
-  for (const name of activeFields) {
-    if (singleValue(data, name) !== config[name]) {
-      throw new Error(`AI MUSIC> SUBMISSION FIELD MISMATCH : ${name}`);
-    }
-  }
-  if (config.inputMode === 'Description') {
-    for (const name of ['style', 'title']) {
-      if (data.getAll('generation_task[' + name + ']').length !== 0) {
-        throw new Error(`AI MUSIC> UNEXPECTED SUBMITTED FIELD : ${name}`);
+    const data = new FormData(form);
+    for (const name of activeFields) {
+      if (singleValue(data, name) !== config[name]) {
+        throw new Error(`AI MUSIC> SUBMISSION FIELD MISMATCH : ${name}`);
       }
     }
-  }
-  const instrumentalValues = data.getAll('generation_task[instrumental]');
-  const instrumentalIsValid = mode.instrumental
-    ? (
-      instrumental.checked &&
-      ['true', '1'].includes(instrumental.value) &&
-      instrumentalValues.length === 2 &&
-      ['false', '0'].includes(instrumentalValues[0]) &&
-      instrumentalValues[1] === instrumental.value
-    )
-    : (
-      !instrumental.checked &&
-      instrumentalValues.length === 1 &&
-      ['false', '0'].includes(instrumentalValues[0])
-    );
-  if (
-    !instrumentalIsValid ||
-    singleValue(data, 'custom_mode') !== mode.customMode ||
-    singleValue(data, 'ai_model_name') !== model ||
-    !form.checkValidity()
-  ) {
-    throw new Error('AI MUSIC> INPUT MODE FORM VALIDATION FAILED.');
-  }
-  const submits = form.querySelectorAll('button[type="submit"]');
-  if (submits.length !== 1 || submits[0].disabled) {
-    throw new Error('AI MUSIC> GENERATION SUBMIT BUTTON IS UNAVAILABLE.');
+    if (config.inputMode === 'Description') {
+      for (const name of ['style', 'title']) {
+        if (data.getAll('generation_task[' + name + ']').length !== 0) {
+          throw new Error(`AI MUSIC> UNEXPECTED SUBMITTED FIELD : ${name}`);
+        }
+      }
+    }
+    const instrumentalValues = data.getAll('generation_task[instrumental]');
+    const instrumentalIsValid = mode.instrumental
+      ? (
+        instrumental.checked &&
+        ['true', '1'].includes(instrumental.value) &&
+        instrumentalValues.length === 2 &&
+        ['false', '0'].includes(instrumentalValues[0]) &&
+        instrumentalValues[1] === instrumental.value
+      )
+      : (
+        !instrumental.checked &&
+        instrumentalValues.length === 1 &&
+        ['false', '0'].includes(instrumentalValues[0])
+      );
+    if (
+      !instrumentalIsValid ||
+      singleValue(data, 'custom_mode') !== mode.customMode ||
+      singleValue(data, 'ai_model_name') !== model ||
+      !form.checkValidity()
+    ) {
+      throw new Error('AI MUSIC> INPUT MODE FORM VALIDATION FAILED.');
+    }
   }
   if (config.preflightOnly) {
     return JSON.stringify({
@@ -754,6 +822,7 @@ Boolean(document.querySelector('form[action="/ko/users/sign_out"]'))
       inputMode: config.inputMode,
       instrumental: mode.instrumental,
       model,
+      sound: isSound ? {key: config.soundKey, tempo: config.soundTempo, loop: config.soundLoop, cost: submit.textContent.trim()} : null,
       baselineCount: config.baselineIds.length,
       postSent: false
     });
@@ -809,8 +878,9 @@ Boolean(document.querySelector('form[action="/ko/users/sign_out"]'))
                 Ready         = $true
                 Mode          = [string] $preflight.mode
                 InputMode     = [string] $preflight.inputMode
-                Instrumental  = [bool] $preflight.instrumental
-                Model         = [string] $preflight.model
+                Instrumental  = $preflight.instrumental
+                Sound         = $preflight.sound
+                Model         = $preflight.model
                 BaselineCount = [int] $preflight.baselineCount
                 PostSent      = $false
             } | ConvertTo-Json
@@ -857,7 +927,7 @@ Boolean(document.querySelector('form[action="/ko/users/sign_out"]'))
 
     while ([DateTimeOffset]::Now -lt $deadline) {
         Start-Sleep -Seconds $PollSeconds
-        if (-not $downloadOnlyMode -and $newIds.Count -eq 0) {
+        if ($soundEffect -or (-not $downloadOnlyMode -and $newIds.Count -eq 0)) {
             $currentSongs = @()
             try {
                 $currentSongs = @(Get-WorkspaceSongs)
@@ -869,9 +939,15 @@ Boolean(document.querySelector('form[action="/ko/users/sign_out"]'))
 
             foreach ($song in $currentSongs) {
                 $id = [string] $song.id
+                if ($downloadOnlyMode -or $newIds.Count -ne 0 -or $baselineLookup.ContainsKey($id)) {
+                    continue
+                }
+                $matchesPrompt = [string] $song.prompt -ceq $Prompt
+                if ($soundEffect -and -not $matchesPrompt) {
+                    $matchesPrompt = [string] $song.soundPrompt -ceq $Prompt
+                }
                 if (
-                    -not $baselineLookup.ContainsKey($id) -and
-                    [string] $song.prompt -ceq $Prompt -and
+                    $matchesPrompt -and
                     ([string]::IsNullOrWhiteSpace($Title) -or [string] $song.title -ceq $Title) -and
                     [string] $song.owner -ceq 'true' -and
                     [string] $song.author -ceq $Username -and
@@ -880,13 +956,15 @@ Boolean(document.querySelector('form[action="/ko/users/sign_out"]'))
                     $null = $candidateIds.Add($id)
                 }
             }
-            Set-SubmitState -Phase 'generation-active' -Extra @{
-                candidateIds = @($candidateIds.ToArray())
+            if (-not $downloadOnlyMode -and $newIds.Count -eq 0) {
+                Set-SubmitState -Phase 'generation-active' -Extra @{
+                    candidateIds = @($candidateIds.ToArray())
+                }
             }
             if ($candidateIds.Count -gt $expectedCount) {
-                throw "AI MUSIC> 동일 입력의 신규 결과가 두 개를 초과하여 혼입을 막기 위해 중단합니다 : $($candidateIds.Count)"
+                throw "AI MUSIC> 동일 입력의 신규 결과가 $expectedCount 개를 초과하여 혼입을 막기 위해 중단합니다 : $($candidateIds.Count)"
             }
-            if ($candidateIds.Count -eq $expectedCount) {
+            if ($newIds.Count -eq 0 -and $candidateIds.Count -eq $expectedCount) {
                 foreach ($id in $candidateIds) {
                     $null = $newIds.Add($id)
                 }
@@ -900,6 +978,20 @@ Boolean(document.querySelector('form[action="/ko/users/sign_out"]'))
             $id = [string] $idValue
             if ($generationFailed.ContainsKey($id)) {
                 continue
+            }
+            if ($soundEffect -and -not $readySongs.ContainsKey($id)) {
+                $rows = @($currentSongs | Where-Object { $_.id -eq $id })
+                if ($rows.Count -ne 1) { continue }
+                $row = $rows[0]
+                if ($row.status -match '실패|취소|failed|canceled') {
+                    $generationFailed[$id] = $row.status
+                    continue
+                }
+                if (-not $row.audioUrl -or $row.status -notmatch '완료|completed') { continue }
+                if ($row.audioUrl -notmatch '^https://cdn\.ai-music-generator\.ai/[^?]+\.mp3(\?|$)') {
+                    throw 'AMG 효과음의 MP3 주소를 확인하지 못했습니다.'
+                }
+                $readySongs[$id] = $row
             }
             if (-not $readySongs.ContainsKey($id)) {
                 try {
@@ -1014,7 +1106,7 @@ Boolean(document.querySelector('form[action="/ko/users/sign_out"]'))
     [pscustomobject] @{
         AttemptId      = $script:AttemptId
         InputMode      = $(if ($downloadOnlyMode) { $null } else { $InputMode })
-        Instrumental   = $(if ($downloadOnlyMode) { $null } else { $InputMode -eq 'Description' })
+        Instrumental   = $(if ($downloadOnlyMode -or $soundEffect) { $null } else { $InputMode -eq 'Description' })
         PostSent       = $postAttempted
         ExpectedCount  = $expectedCount
         DiscoveredCount = $newIds.Count

@@ -1,0 +1,1 @@
+TraderDesign.page("trade", ["goods"]);

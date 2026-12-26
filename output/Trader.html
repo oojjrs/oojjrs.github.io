@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trader</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --paper: #171b1e;
+      --ink: #f4f1e9;
+      --body: #d2d5d3;
+      --accent: #edc480;
+      --rule: #373d3f;
+      --space: clamp(1.25rem, 5vw, 3.25rem);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 1rem/1.7 Pretendard, "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+      word-break: keep-all;
+      overflow-wrap: anywhere;
+      text-wrap: pretty;
+    }
+    main { width: min(100%, 61rem); margin: 0 auto; padding: var(--space); }
+    h1, h2, p { margin: 0; }
+    h1 {
+      font: bold clamp(2.4rem, 6vw, 3.4rem)/1.1 Georgia, serif;
+      color: var(--accent);
+      border-bottom: 2px solid currentColor;
+      padding-bottom: 0.45em;
+    }
+    section {
+      display: grid;
+      grid-template-columns: 23% minmax(0, 1fr);
+      gap: 1rem;
+      padding: 1.35rem 0;
+      border-bottom: 1px solid var(--rule);
+      break-inside: avoid;
+    }
+    h2 {
+      display: flex;
+      align-items: baseline;
+      gap: 0.75rem;
+      font-size: 1.12rem;
+      line-height: 1.5;
+      letter-spacing: -0.025em;
+    }
+    h2::before {
+      content: "";
+      flex: none;
+      width: 0.41em;
+      height: 0.41em;
+      background: var(--accent);
+      transform: translateY(-0.13em) rotate(45deg);
+      margin-left: 0.12em;
+    }
+    p { color: var(--body); }
+    p + p { margin-top: 0.25em; }
+    #overview p:first-child { color: var(--ink); font-weight: 650; }
+    @media screen and (max-width: 46rem) {
+      section { grid-template-columns: 1fr; gap: 0.65rem; }
+    }
+    @page { size: A4 portrait; margin: 16mm; }
+    @media print {
+      :root {
+        color-scheme: light;
+        --paper: white;
+        --ink: #152d2b;
+        --body: #232c2e;
+        --accent: #855723;
+        --rule: #cdd5d4;
+      }
+      body { font-size: 11pt; }
+      main { width: 100%; padding: 0; }
+      h1 { font-size: 33pt; }
+      h2 { font-size: 12pt; }
+      section { padding: 5.6mm 0; }
+      h2::before { print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Trader</h1>
+    <section id="overview">
+      <h2>개요</h2>
+      <div>
+        <p>Trader는 용병을 키워 교역로를 개척하는 상단 경영 게임이다.</p>
+        <p>용병이 차지하는 짐칸만큼 교역품을 덜 싣는다.</p>
+      </div>
+    </section>
+    <section id="caravan">
+      <h2>상단 편성</h2>
+      <div>
+        <p>상단은 짐마차를 구매하고 용병을 고용한다.</p>
+        <p>보유한 짐마차에 소속 용병을 배정한다.</p>
+        <p>용병별로 정해진 수만큼 짐칸이 비활성화된다.</p>
+        <p>출발한 용병은 복귀 전까지 다른 짐마차에 배정할 수 없다.</p>
+      </div>
+    </section>
+    <section id="trade">
+      <h2>교역</h2>
+      <div>
+        <p>상품의 구매가와 판매가는 마을별로 고정된다.</p>
+        <p>교역품은 전량 판매된다.</p>
+        <p>왕복 모두 빈 마차로 운행할 수 있다.</p>
+      </div>
+    </section>
+    <section id="combat">
+      <h2>전투</h2>
+      <div>
+        <p>조건이 같으면 전투 결과도 같다.</p>
+        <p>전투를 보거나 결과만 확인할 수 있다.</p>
+        <p>패배하면 수익 없이 직전 상태로 돌아간다.</p>
+      </div>
+    </section>
+    <section id="mercenaries">
+      <h2>용병 육성</h2>
+      <div>
+        <p>용병 고용비는 최초 한 번만 지불한다.</p>
+        <p>고용한 용병을 육성하고 진화시킬 수 있다.</p>
+      </div>
+    </section>
+    <section id="automation">
+      <h2>자동 운행</h2>
+      <div>
+        <p>각 짐마차는 실시간으로 독립 운행한다.</p>
+        <p>첫 운행부터 자동 반복을 켤 수 있다.</p>
+        <p>교역품 구매 자금이 부족하면 반복을 멈춘다.</p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

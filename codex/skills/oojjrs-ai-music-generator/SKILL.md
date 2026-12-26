@@ -1,11 +1,13 @@
 ---
 name: oojjrs-ai-music-generator
-description: Generate and download instrumental music and game BGM from ai-music-generator.ai, including length experiments with description prompts or instrumental section tags in Custom Lyrics, through the dedicated Chrome profile and bundled PowerShell automation. Use as the default provider skill when paid BGM or instrumental generation/download is the current explicit phase and the user has not named another active provider. Do not preload it for a larger game-audio editing, looping, installation, or documentation task; that task uses $oojjrs-game-audio-asset-workflow and routes here only when its paid generation phase begins.
+description: Generate and download instrumental music, game BGM and explicitly requested AMG sound effects from ai-music-generator.ai, including length experiments with description prompts or instrumental section tags in Custom Lyrics, through the dedicated Chrome profile and bundled PowerShell automation. Use as the default provider skill when paid BGM or instrumental generation/download is the current explicit phase and the user has not named another active provider. Do not preload it for a larger game-audio editing, looping, installation, or documentation task; that task uses $oojjrs-game-audio-asset-workflow and routes here only when its paid generation phase begins.
 ---
 
 # oojjrs AI Music Generator
 
 Use the bundled `scripts/Generate-AiMusic-Chrome.ps1` with PowerShell 7 (`pwsh`). The current workspace at `/ko` uses a Rails/Hotwire `/ko/generation_tasks` form. Submit that signed-in form through the dedicated Chrome tab; do not call the removed `/api/generate` flow or reconstruct callback IDs.
+
+For explicit AMG sound effects, use -InputMode SoundEffect -Prompt (1–500 characters), optionally -SoundKey, -SoundTempo (1–300 BPM) and -SoundLoop. Describe one audible event, its timing and tail. Preflight first, then submit text_to_sound once via /ko/generation_actions. Use the returned effect IDs and preserve the original downloads. Song-specific instructions below apply only to music.
 
 ## Translate User Intent into Music Prompts
 
@@ -110,7 +112,7 @@ An audio or melody extension can succeed because of the supplied seed even when 
 
 ## Safety
 
-- A successful generation POST consumes real account credit. Execute it only when the user explicitly asks to generate music.
+- A successful generation POST consumes real account credit. Execute it only when the user explicitly asks to generate music or AMG sound effects.
 - The site does not reliably handle concurrent generation requests. Never start another invocation while one is generating or unresolved.
 - Do not automatically repeat a generation POST after a timeout, lost response, authorization ambiguity, or Cloudflare challenge; verify the fixed result IDs and workspace first to avoid duplicate charges.
 - Do not commit MP3 results, Chrome profiles, cookies, job files, or authentication logs unless the user explicitly requests those artifacts.
